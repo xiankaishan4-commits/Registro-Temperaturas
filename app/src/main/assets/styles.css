@@ -316,3 +316,5 @@ html, body {
 #cleaningRoot .m3-input, #cleaningRoot .m3-select { margin-bottom:12px; }
 #cleaningRoot .m3-modal-sheet { max-height:85vh; overflow-y:auto; }
 #cleaningRoot .cleaning-record p { white-space:pre-wrap; overflow-wrap:anywhere; }
+
+.history-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .75rem; margin-block: 1rem; }

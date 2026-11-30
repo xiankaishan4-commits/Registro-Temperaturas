@@ -46,16 +46,14 @@ def main():
         refs = json.loads(gh('api', f'repos/{REPO}/git/matching-refs/tags/{tag}'))
         exact = [r for r in refs if r['ref'] == 'refs/tags/' + tag]
         assert not exact or (len(exact) == 1 and exact[0]['object']['type'] == 'commit' and exact[0]['object']['sha'] == source)
-        notes = f"""# Registro de Temperaturas {tag} — Beta de Limpieza
+        notes = f"""# Registro de Temperaturas {tag} — Beta de rendimiento
 
 Esta es una versión de prueba, no sustituye al Release estable.
 
-- Abre el Registro de Limpieza desde la pestaña Limpieza, entre Informes y Ajustes.
-- Limpieza diaria por área y turno, horarios editables y confirmación individual.
-- Tareas periódicas diarias, semanales, mensuales o cada N días; conserva tareas pendientes e historial.
-- Historial con filtros y exportación Excel/PDF por rango de fechas, incluidos controles pendientes.
-- Datos offline y copias ZIP compatibles con las copias anteriores; restauración sin duplicar IDs.
-- Conserva temperatura, equipos, límites, fotos, alertas, recordatorios, auditoría y exportaciones existentes.
+- Inicio más ágil: el historial se prepara al abrirlo y las bibliotecas de Excel y PDF se cargan al exportar.
+- Historiales de temperatura y limpieza en páginas de hasta 50 registros. Las fotos del historial de temperatura se cargan al acercarse a la pantalla.
+- Al guardar una temperatura, la aplicación actualiza la lista sin releer todas las mediciones y sus fotos.
+- Los informes siguen abarcando todo el intervalo seleccionado. Las copias ZIP conservan los registros, fotos y planes de limpieza.
 - Ajustes permite buscar actualizaciones oficiales o Beta. El canal seleccionado se recuerda y la descarga se abre en el navegador.
 - Versión {version}, versionCode {code}; Android 10 o posterior.
 - Paquete: `com.shanfoodsgroup.temperaturas`; misma firma permanente que v1.6.1.

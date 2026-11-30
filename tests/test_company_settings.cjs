@@ -28,6 +28,7 @@ function app(storage = new Map()) {
       seed(ds, rs) { devicesCache=ds; recordsCache=rs; },
       mockDB(fail = false) {
         dbGetAll = async store => store === STORE_DEVICES ? devicesCache : recordsCache;
+        existingRecordIds = async () => new Set(recordsCache.map(record => String(record.id)));
         loadAllData = async () => {}; renderAll = () => {};
         dbInstance={transaction() {
           const tx={objectStore:store=>({put:value=>globalThis.writes.push({store,value})})};

@@ -45,31 +45,78 @@ function revisions(plans){
  return groups;
 }
 function latest(plans){return [...revisions(plans).values()].map(g=>g[g.length-1]);}
-function rows(plans,events,filter={},today=date()){
- const from=filter.from||today,to=filter.to||today;
- if(!validDate(from)||!validDate(to)||from>to)throw Error('Selecciona un intervalo de fechas válido');
- const eventMap=new Map();
- for(const e of events){const old=eventMap.get(e.occurrenceId);if(!old||(old.status!=='Realizado'&&(e.status==='Realizado'||e.recordedAt>old.recordedAt))||(old.status===e.status&&e.recordedAt===old.recordedAt&&e.id>old.id))eventMap.set(e.occurrenceId,e);}
- const result=[];
- for(const group of revisions(plans).values()){
-  const begin=Math.max(day(from),day(group[0].effectiveFrom)),end=Math.min(day(to),day(today));let rev=0;
-  for(let n=begin;n<=end;n++){
-   const iso=new Date(n*DAY).toISOString().slice(0,10);
-   while(rev+1<group.length&&group[rev+1].effectiveFrom<=iso)rev++;
-   const p=group[rev]; if(!p.active||!due(p,iso))continue;
-   for(const slot of p.kind==='daily'?p.slots:[{id:'periodic',name:'Periódica',time:'00:00'}]){
-    const id=p.id+'/'+iso+'/'+slot.id,e=eventMap.get(id);
-    const row={id,taskId:p.taskId,planId:p.id,area:p.area,instructions:p.instructions,date:iso,shift:slot.name,kind:p.kind,
-     plannedTime:slot.time,status:e?e.status:'Pendiente',person:e?e.person:p.assignee,notes:e?e.notes:'',completedAt:e?e.completedAt:null,recordedAt:e?e.recordedAt:null};
-    if(filter.area&&filter.area!==row.area)continue;
-    if(filter.person&&!row.person.toLocaleLowerCase('es').includes(filter.person.toLocaleLowerCase('es')))continue;
-    if(filter.shift&&filter.shift!==(row.kind==='periodic'?'periodic':row.shift))continue;
-    if(filter.status&&filter.status!==row.status)continue;
-    result.push(row);if(result.length>50000)throw Error('Más de 50.000 controles. Selecciona un intervalo menor.');
+const areaCollator = new Intl.Collator('es');
+const periodicSlot = {id:'periodic', name:'Periódica', time:'00:00'};
+
+function prepare(plans, events) {
+ const groups = revisions(plans);
+ const eventMap = new Map();
+ for (const event of events) {
+  const old = eventMap.get(event.occurrenceId);
+  if (!old || (old.status !== 'Realizado' && (event.status === 'Realizado' || event.recordedAt > old.recordedAt)) ||
+     (old.status === event.status && event.recordedAt === old.recordedAt && event.id > old.id)) {
+   eventMap.set(event.occurrenceId, event);
+  }
+ }
+
+ function visit(filter, today, keep) {
+  const from = filter.from || today, to = filter.to || today;
+  if (!validDate(from) || !validDate(to) || from > to) throw Error('Selecciona un intervalo de fechas válido');
+  const rangeStart = day(from), rangeEnd = day(to < today ? to : today);
+  const personFilter = filter.person && filter.person.toLocaleLowerCase('es');
+  for (const group of groups.values()) {
+   for (let i = 0; i < group.length; i++) {
+    const plan = group[i];
+    if (!plan.active || (filter.kind && filter.kind !== plan.kind) || (filter.area && filter.area !== plan.area)) continue;
+    const start = day(plan.startDate);
+    const end = i + 1 < group.length ? Math.min(rangeEnd, day(group[i + 1].effectiveFrom) - 1) : rangeEnd;
+    const begin = Math.max(rangeStart, day(plan.effectiveFrom), start);
+    const slots = (plan.kind === 'daily' ? plan.slots : [periodicSlot]).filter(slot =>
+      !filter.shift || filter.shift === (plan.kind === 'periodic' ? 'periodic' : slot.name));
+    if (!slots.length) continue;
+
+    for (let n = begin; n <= end; n++) {
+     const iso = new Date(n * DAY).toISOString().slice(0, 10);
+     if (plan.kind === 'periodic' && (plan.frequency === 'interval' ? (n - start) % plan.interval !== 0 : !due(plan, iso))) continue;
+     for (const slot of slots) {
+      const id = plan.id + '/' + iso + '/' + slot.id;
+      const event = eventMap.get(id);
+      const status = event ? event.status : 'Pendiente';
+      if (filter.status && filter.status !== status) continue;
+      const person = event ? event.person : plan.assignee;
+      if (personFilter && !person.toLocaleLowerCase('es').includes(personFilter)) continue;
+      keep(plan, slot, iso, id, event, status, person);
+     }
+    }
    }
   }
  }
- return result.sort((a,b)=>a.date.localeCompare(b.date)||a.area.localeCompare(b.area,'es')||a.plannedTime.localeCompare(b.plannedTime)||a.id.localeCompare(b.id));
+
+ return {
+  count(filter = {}, today = date()) {
+   let count = 0;
+   visit(filter, today, () => { count++; });
+   return count;
+  },
+  rows(filter = {}, today = date()) {
+   const result = [];
+   visit(filter, today, (plan, slot, iso, id, event, status, person) => {
+    if (result.length >= 50000) throw Error('Más de 50.000 controles. Selecciona un intervalo menor.');
+    result.push({
+     id, taskId:plan.taskId, planId:plan.id, area:plan.area, instructions:plan.instructions,
+     date:iso, shift:slot.name, kind:plan.kind, plannedTime:slot.time, status, person,
+     notes:event ? event.notes : '', completedAt:event ? event.completedAt : null, recordedAt:event ? event.recordedAt : null
+    });
+   });
+   return result.sort((a,b) => a.date.localeCompare(b.date) || areaCollator.compare(a.area,b.area) ||
+     a.plannedTime.localeCompare(b.plannedTime) || a.id.localeCompare(b.id));
+  }
+ };
 }
-root.RTCleaningCore={date,validDate,next,day,validatePlan,validateEvent,validateBackup,due,latest,rows};
+
+function rows(plans, events, filter, today) {
+ return prepare(plans, events).rows(filter, today);
+}
+
+root.RTCleaningCore={date,validDate,next,day,validatePlan,validateEvent,validateBackup,due,latest,rows,prepare};
 })(typeof window!=='undefined'?window:globalThis);

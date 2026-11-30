@@ -9,6 +9,7 @@ const wait=(page,fn)=>page.waitForFunction(fn);
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'cleaning-test-'));
  try{
   await page.goto(url);await wait(page,()=>!!window.RTCleaning&&document.querySelector('#clAddDaily'));
+  assert.equal(await page.evaluate(()=>typeof ExcelJS+','+typeof PDFLib+','+typeof fontkit),'undefined,undefined,undefined');
   const original=await snapshot(page);
   const cleaningNav = page.getByRole('button', {name:'Registro de Limpieza', exact:true});
   await page.setViewportSize({width:320,height:844});
@@ -32,7 +33,7 @@ const wait=(page,fn)=>page.waitForFunction(fn);
   await page.locator('#clRecordForm button[type=submit]').click();await wait(page,()=>document.querySelector('#m3Snackbar').textContent.includes('No se pudo guardar'));assert.equal((await snapshot(page)).limpiezaEventos.length,0);
   await page.locator('#clRecordForm button[type=submit]').click();await page.locator('#clRecordModal').waitFor({state:'hidden'});assert.equal(await page.locator('#clDailyRows .cl-done').count(),1);assert.equal(await page.locator('#clDailyRows .cl-pending').count(),1);
   const completed=(await snapshot(page)).limpiezaEventos[0];assert(completed.completedAt>0&&completed.recordedAt===completed.completedAt&&completed.person==='Luis');
-  await page.reload();await wait(page,()=>document.querySelector('#clAddDaily'));await page.locator('#btnOpenCleaning').click();assert.equal(await page.locator('#clDailyRows .cl-done').count(),1);
+  await page.reload();await wait(page,()=>document.querySelector('#clAddDaily'));await page.locator('#btnOpenCleaning').click();await page.locator('#clDailyRows .cl-done').waitFor();
   // UI periodic task creation and future-effective plan edits.
   await page.locator('[data-cl-tab="clAdmin"]').click();await page.locator('#clAddPeriodic').click();await page.locator('#clPlanArea').fill('Almacén');await page.locator('#clInstructions').fill('Revisar estanterías');await page.locator('#clPlanForm button[type=submit]').click();await page.locator('#clPlanModal').waitFor({state:'hidden'});
   await page.locator('[data-cl-tab="clPeriodic"]').click();assert.equal(await page.locator('#clPeriodicRows .cl-pending').count(),1);
@@ -41,9 +42,17 @@ const wait=(page,fn)=>page.waitForFunction(fn);
   await page.locator('[data-cl-tab="clPeriodic"]').click();assert.equal(await page.locator('#clPeriodicRows .cl-pending').count(),1); // Today is retained.
   // Seed an untouched historical plan; reopening must reconstruct every missed slot.
   await page.evaluate(async()=>{const now=RTCleaningCore.date(),past=RTCleaningCore.next(now,-40),base=RTCleaning.snapshot().plans.find(p=>p.kind==='daily'&&p.active&&p.effectiveFrom<=now);const plan={...base,id:'historical-plan',taskId:'historical-task',area:'Baño',effectiveFrom:past,startDate:past};const db=await new Promise(r=>{const q=indexedDB.open('ShanTemperaturasDB');q.onsuccess=()=>r(q.result);});await new Promise((r,j)=>{const tx=db.transaction('limpiezaPlanes','readwrite');tx.objectStore('limpiezaPlanes').add(plan);tx.oncomplete=r;tx.onabort=()=>j(tx.error);});db.close();});
-  await page.locator('[data-cl-tab="clHistory"]').click();const from=await page.evaluate(()=>RTCleaningCore.next(RTCleaningCore.date(),-40));await page.locator('#clFrom').fill(from);await page.locator('#clFrom').dispatchEvent('input');await wait(page,()=>document.querySelectorAll('#clHistoryRows .cleaning-record').length===85);
+  await page.locator('#navCleaning').click();
+  await page.locator('[data-cl-tab="clHistory"]').click();const from=await page.evaluate(()=>RTCleaningCore.next(RTCleaningCore.date(),-40));await page.locator('#clFrom').fill(from);await page.locator('#clFrom').dispatchEvent('input');await wait(page,()=>document.querySelector('#clHistoryCount').textContent.includes('de 85'));
+  assert.equal(await page.locator('#clHistoryRows .cleaning-record').count(),50);
+  await page.locator('#clHistoryPager [data-cl-page="1"]').click();
+  assert.equal(await page.locator('#clHistoryRows .cleaning-record').count(),35);
+  assert.match(await page.locator('#clHistoryCount').textContent(),/51–85 de 85/);
   await page.locator('#clStatusFilter').selectOption('Realizado');await page.locator('#clStatusFilter').dispatchEvent('input');assert.equal(await page.locator('#clHistoryRows .cleaning-record').count(),1);
-  for(const [button,name] of [['#clExcel','report.xlsx'],['#clPdf','report.pdf']]){const d=page.waitForEvent('download');await page.locator(button).click();await(await d).saveAs(path.join(temp,name));}
+  for(const [button,name] of [['#clExcel','report.xlsx'],['#clPdf','report.pdf']]){
+   const d=page.waitForEvent('download');await page.locator(button).click();await(await d).saveAs(path.join(temp,name));
+   if(button==='#clExcel') assert.equal(await page.evaluate(()=>typeof PDFLib),'undefined');
+  }
   const ExcelJS=require(root+'/vendor/exceljs.min.js'),book=new ExcelJS.Workbook();await book.xlsx.load(fs.readFileSync(path.join(temp,'report.xlsx')));assert.equal(book.worksheets[1].rowCount,88);assert(book.worksheets[1].getColumn(5).values.includes('Pendiente'));assert.equal(fs.readFileSync(path.join(temp,'report.pdf')).subarray(0,4).toString(),'%PDF');
   const before=await snapshot(page);assert.deepEqual(before.equipos,original.equipos);assert.deepEqual(before.registros,original.registros);
   await page.locator('[data-target="view-devices"]').click();const dl=page.waitForEvent('download');await page.locator('#btnExportZip').click();const zip=path.join(temp,'backup.zip');await(await dl).saveAs(zip);

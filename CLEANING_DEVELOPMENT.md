@@ -1,7 +1,7 @@
 # Registro de Limpieza — desarrollo y Beta
 
 Rama: `feature/registro-limpieza-local`. Base: v1.6.1 / 14eec4815be17f0a087cb5eee112aee268b10fb4.
-Versión Beta: 1.7.0-beta.3, versionCode 14. El workflow independiente release-cleaning-beta.yml publica solo un prerelease desde esta rama, con la firma permanente, sin modificar main ni el Release estable.
+Versión Beta: 1.7.0-beta.4, versionCode 15. El workflow independiente release-cleaning-beta.yml publica solo un prerelease desde esta rama, con la firma permanente, sin modificar main ni el Release estable.
 
 ## Funciones
 

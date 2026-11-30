@@ -10,6 +10,16 @@
   let dbInstance = null;
   let devicesCache = [];
   let recordsCache = [];
+  let effectiveRecords = [];
+  let recordsById = new Map();
+  const historyPageSize = 50;
+  let temperaturePage = 0;
+  let historyNeedsRender = true;
+  const exportScripts = new Map();
+  const timeFormatter = new Intl.DateTimeFormat('es-ES', {hour:'2-digit', minute:'2-digit'});
+  const auditFormatter = new Intl.DateTimeFormat('es-ES', {
+    year:'numeric', month:'numeric', day:'numeric', hour:'numeric', minute:'numeric', second:'numeric'
+  });
   let currentCompressedPhoto = null;
   let showOnlyAlertsHistory = false;
   let correctionTargetId = null;
@@ -66,7 +76,7 @@
 
   function formatTime(ts) {
     const d = ts ? new Date(ts) : new Date();
-    return isNaN(d.getTime()) ? '' : d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+    return isNaN(d.getTime()) ? '' : timeFormatter.format(d);
   }
 
   function showSnackbar(msg) {
@@ -147,7 +157,7 @@
     if (localStorage.getItem(marker) === '1') return;
     const snap = await legacySnapshot();
     const existingDevices = new Set((await dbGetAll(STORE_DEVICES)).map(d => String(d.id)));
-    const existingRecords = new Set((await dbGetAll(STORE_RECORDS)).map(r => String(r.id)));
+    const existingRecords = await existingRecordIds();
     const newDevices = [];
     const newRecords = [];
     for (const d of [...snap.legacyDevices, ...snap.m3Devices]) {
@@ -186,6 +196,11 @@
     });
   }
 
+  async function existingRecordIds() {
+    const request = dbInstance.transaction(STORE_RECORDS).objectStore(STORE_RECORDS).getAllKeys();
+    return new Set((await requestResult(request)).map(String));
+  }
+
   function dbPut(storeName, item) {
     return new Promise((resolve, reject) => {
       const tx = dbInstance.transaction(storeName, 'readwrite');
@@ -200,7 +215,14 @@
       const tx = dbInstance.transaction(STORE_RECORDS, 'readwrite');
       // add rejects a duplicate ID instead of ever replacing history.
       tx.objectStore(STORE_RECORDS).add(item);
-      tx.oncomplete = () => resolve(item);
+      tx.oncomplete = () => {
+        const record = normalizeRecord(item);
+        const index = recordsCache.findIndex(existing => compareRecords(record, existing) < 0);
+        recordsCache.splice(index < 0 ? recordsCache.length : index, 0, record);
+        recordsById.set(record.id, record);
+        effectiveRecords = RecordCore.effective(recordsCache);
+        resolve(item);
+      };
       tx.onabort = tx.onerror = () => reject(tx.error || new Error('No se pudo guardar el registro'));
     });
   }
@@ -261,16 +283,49 @@
     };
   }
 
+  function compareRecords(a, b) {
+    return b.timestamp - a.timestamp || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  }
+
+  async function loadDevices() {
+    devicesCache = (await dbGetAll(STORE_DEVICES)).map(normalizeDevice);
+  }
+
   async function loadAllData() {
-    const rawDevices = await dbGetAll(STORE_DEVICES);
-    if (rawDevices.length === 0) {
-      // Empty is a valid state (all devices may have been intentionally removed).
-      devicesCache = [];
-    } else {
-      devicesCache = rawDevices.map(normalizeDevice);
+    const tx = dbInstance.transaction([STORE_DEVICES, STORE_RECORDS], 'readonly');
+    const [rawDevices, rawRecords] = await Promise.all([
+      requestResult(tx.objectStore(STORE_DEVICES).getAll()),
+      requestResult(tx.objectStore(STORE_RECORDS).getAll())
+    ]);
+    devicesCache = rawDevices.map(normalizeDevice);
+    recordsCache = rawRecords.map(normalizeRecord).sort(compareRecords);
+    recordsById = new Map(recordsCache.map(record => [record.id, record]));
+    effectiveRecords = RecordCore.effective(recordsCache);
+  }
+
+  function loadExportScript(path) {
+    if (!exportScripts.has(path)) {
+      exportScripts.set(path, new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = path;
+        script.onload = resolve;
+        script.onerror = () => {
+          script.remove();
+          exportScripts.delete(path);
+          reject(new Error('No se pudo cargar la biblioteca de exportación.'));
+        };
+        document.head.appendChild(script);
+      }));
     }
-    const rawRecords = await dbGetAll(STORE_RECORDS);
-    recordsCache = rawRecords.map(normalizeRecord).sort((a, b) => b.timestamp - a.timestamp);
+    return exportScripts.get(path);
+  }
+
+  function loadExportTools(kind) {
+    if (kind === 'excel') return loadExportScript('vendor/exceljs.min.js');
+    return Promise.all([
+      loadExportScript('cleaning-vendor/pdf-lib.min.js'),
+      loadExportScript('cleaning-vendor/fontkit.min.js')
+    ]);
   }
 
   function isTempOutOfRange(device, tempValue) {
@@ -315,7 +370,7 @@
     if (!window.ReminderBridge || typeof window.ReminderBridge.sync !== 'function') return;
     const devices = devicesCache.filter(d => d.activo !== false).map(d => ({ id: d.id, name: d.nombre }));
     const cutoff = Date.now() - 48 * 3600000;
-    const entries = RecordCore.effective(recordsCache).filter(r => RecordCore.isMeasurement(r) && r.timestamp >= cutoff)
+    const entries = effectiveRecords.filter(r => RecordCore.isMeasurement(r) && r.timestamp >= cutoff)
       .map(r => ({ deviceId: r.equipoId, timestamp: r.timestamp }));
     try { window.ReminderBridge.sync(JSON.stringify({ devices, entries })); }
     catch (error) { console.error('No se pudo sincronizar las notificaciones', error); }
@@ -347,7 +402,7 @@
     toggleEntryMode();
   }
   function startCorrection(id) {
-    const rec = recordsCache.find(r=>r.id === id);
+    const rec = recordsById.get(id);
     if (!rec || !RecordCore.isMeasurement(rec)) return;
     correctionTargetId = rec.id;
     currentCompressedPhoto = null;
@@ -369,16 +424,29 @@
     const since = Number(localStorage.getItem('rt_monitoring_since_v2')) || Date.now();
     const now = Date.now(), result = [];
     const anchor = new Date(); anchor.setHours(0,0,0,0);
+    const firstDay = new Date(anchor);
+    firstDay.setDate(firstDay.getDate() - days + 1);
+    const activeDevices = devicesCache.filter(device => device.activo !== false);
+    const satisfied = new Set();
+    for (const record of effectiveRecords) {
+      if (record.timestamp >= firstDay.getTime() && RecordCore.isMeasurement(record)) {
+        satisfied.add(JSON.stringify([record.equipoId, RecordCore.slotKey(record.timestamp)]));
+      }
+    }
+    for (const record of recordsCache) {
+      if (record.registroTipo === 'omitted') {
+        satisfied.add(JSON.stringify([record.equipoId, record.slotProgramado]));
+      }
+    }
     for (let offset = days-1; offset >= 0; offset--) {
       const day = new Date(anchor.getTime()); day.setDate(day.getDate()-offset);
       for (const hour of [9,21]) {
         const start = new Date(day.getFullYear(),day.getMonth(),day.getDate(),hour).getTime();
         if (start < since || now < start + 60*60*1000) continue;
         const key = RecordCore.slotKey(start);
-        for (const dev of devicesCache.filter(d=>d.activo!==false)) {
+        for (const dev of activeDevices) {
           if (Number(dev.createdAt || 0) > start) continue;
-          const declared = recordsCache.some(r => r.registroTipo === 'omitted' && String(r.equipoId) === String(dev.id) && r.slotProgramado === key);
-          if (!declared && !RecordCore.slotSatisfied(recordsCache,dev.id,key)) result.push({dev,key,start});
+          if (!satisfied.has(JSON.stringify([dev.id, key]))) result.push({dev,key,start});
         }
       }
     }
@@ -414,6 +482,7 @@
       if(!rows.length&&(!filter.from||!filter.to))return showSnackbar('Sin registros: selecciona Desde / Hasta.');
       const dates=rows.map(r=>r.fecha).filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
       const from=filter.from||dates[0],to=filter.to||dates[dates.length-1];
+      await loadExportTools('excel');
       const bytes=await RTExcel.build(rows,devicesCache,{from,to,deviceId:filter.deviceId,company:displayCompanyName()});
       const blob=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
       await saveFile(blob,'Registro_Temperaturas_'+from+'_a_'+to+'.xlsx');
@@ -491,7 +560,8 @@
     document.getElementById('currentDateBadge').textContent = formatDisplayDate(getTodayISO());
     renderHomeView();
     renderRecordFormSelectors();
-    renderHistoryView();
+    historyNeedsRender = true;
+    if (document.getElementById('view-history').classList.contains('active')) renderHistoryView();
     renderManageDevicesView();
     refreshExportDevices();
     renderMissedSlots();
@@ -499,9 +569,8 @@
   }
 
   function renderHomeView() {
-    const today = getTodayISO();
     const slot = getReminderSlot();
-    const todayRecords = RecordCore.effective(recordsCache).filter(r => RecordCore.isMeasurement(r) && r.timestamp >= slot.start && r.timestamp <= Date.now());
+    const todayRecords = effectiveRecords.filter(r => RecordCore.isMeasurement(r) && r.timestamp >= slot.start && r.timestamp <= Date.now());
     const heading = document.getElementById('reminderSlotHeading');
     if (heading) heading.textContent = `Pendientes de revisar — turno de ${slot.label}`;
     const pendingContainer = document.getElementById('pendingDevicesList');
@@ -579,7 +648,7 @@
       opt.textContent = d.nombre;
       histSelect.appendChild(opt);
     });
-    if (curHist) histSelect.value = curHist;
+    if ([...histSelect.options].some(option => option.value === curHist)) histSelect.value = curHist;
     updateSelectedDeviceRangeBanner();
   }
 
@@ -590,7 +659,7 @@
 
   function getEntryRangeDevice() {
     const dev = getSelectedRecordDevice();
-    const original = recordsCache.find(r => r.id === correctionTargetId);
+    const original = recordsById.get(correctionTargetId);
     return dev && original ? {...dev, ...RecordCore.recordRange(original, dev), tipo: original.equipoTipo || dev.tipo} : dev;
   }
 
@@ -629,35 +698,48 @@
     }
   }
 
+  function resetHistoryPage() {
+    temperaturePage = 0;
+    renderHistoryView();
+  }
+
   function renderHistoryView() {
+    historyNeedsRender = false;
     const devFilter = document.getElementById('historyFilterDevice').value;
     const dateFilter = document.getElementById('historyFilterDate').value;
     const listEl = document.getElementById('historyRecordsList');
-    listEl.innerHTML = '';
-
-    const filtered = RecordCore.effective(recordsCache).filter(rec => {
-      const devObj = devicesCache.find(d => d.id === rec.equipoId || d.nombre === rec.equipoNombre);
-      const out = RecordCore.isRecordOutOfRange(rec, devObj);
+    const deviceFor = rec => devicesCache.find(d => d.id === rec.equipoId || d.nombre === rec.equipoNombre);
+    const filtered = effectiveRecords.filter(rec => {
       if (devFilter && devFilter !== 'ALL' && rec.equipoId !== devFilter) return false;
       if (dateFilter && rec.fecha !== dateFilter) return false;
-      if (showOnlyAlertsHistory && !out) return false;
-      return true;
+      return !showOnlyAlertsHistory || RecordCore.isRecordOutOfRange(rec, deviceFor(rec));
     });
 
-    document.getElementById('historyResultsCount').textContent = `${filtered.length} registros encontrados`;
+    const pages = Math.ceil(filtered.length / historyPageSize);
+    temperaturePage = Math.max(0, Math.min(temperaturePage, pages - 1));
+    const first = temperaturePage * historyPageSize;
+    document.getElementById('historyResultsCount').textContent = filtered.length && pages > 1
+      ? `${first + 1}–${Math.min(first + historyPageSize, filtered.length)} de ${filtered.length} registros`
+      : `${filtered.length} registros encontrados`;
+    document.getElementById('historyPager').classList.toggle('hidden', pages < 2);
+    document.getElementById('historyPage').textContent = `${temperaturePage + 1} / ${pages}`;
+    document.getElementById('historyPrevious').disabled = temperaturePage === 0;
+    document.getElementById('historyNext').disabled = temperaturePage >= pages - 1;
+    listEl.textContent = '';
     if (!filtered.length) {
       listEl.innerHTML = `<div class="empty-placeholder">No hay registros para los filtros seleccionados.</div>`;
       return;
     }
 
-    filtered.forEach(rec => {
-      const devObj = devicesCache.find(d => d.id === rec.equipoId || d.nombre === rec.equipoNombre);
+    const fragment = document.createDocumentFragment();
+    filtered.slice(first, first + historyPageSize).forEach(rec => {
+      const devObj = deviceFor(rec);
       const out = RecordCore.isRecordOutOfRange(rec, devObj);
       const devName = devObj ? devObj.nombre : (rec.equipoNombre || 'Equipo');
       const card = document.createElement('div');
       card.className = 'history-card' + (out ? ' history-alert' : '');
       card.innerHTML = `
-        ${rec.foto ? `<img src="${rec.foto}" class="history-thumb" alt="Foto" />` : `<div class="history-thumb-placeholder">🌡️</div>`}
+        ${rec.foto ? `<img loading="lazy" decoding="async" class="history-thumb" alt="Foto" />` : `<div class="history-thumb-placeholder">🌡️</div>`}
         <div class="history-body">
           <div class="history-top-row">
             <span class="history-device-name">${escapeHtml(devName)}</span>
@@ -670,11 +752,14 @@
         </div>
       `;
       const imgEl = card.querySelector('.history-thumb');
-      if (imgEl) imgEl.addEventListener('click', () => {
-        document.getElementById('photoViewerImg').src = rec.foto;
-        document.getElementById('photoViewerCaption').textContent = `${devName} (${Number(rec.temperatura).toFixed(1)}°C)`;
-        document.getElementById('photoViewerModal').classList.remove('hidden');
-      });
+      if (imgEl) {
+        imgEl.src = rec.foto;
+        imgEl.addEventListener('click', () => {
+          document.getElementById('photoViewerImg').src = rec.foto;
+          document.getElementById('photoViewerCaption').textContent = `${devName} (${Number(rec.temperatura).toFixed(1)}°C)`;
+          document.getElementById('photoViewerModal').classList.remove('hidden');
+        });
+      }
       if (RecordCore.isMeasurement(rec)) {
         const modify = document.createElement('button');
         modify.className = 'm3-btn m3-btn-tonal m3-btn-sm';
@@ -695,18 +780,25 @@
         const audit = document.createElement('details');
         const summary = document.createElement('summary'); summary.textContent = 'Historial de auditoría';
         audit.appendChild(summary);
-        const visited = new Set(); let entry = rec;
-        while (entry && !visited.has(entry.id)) {
-          visited.add(entry.id);
-          const line = document.createElement('p');
-          line.textContent = `${new Date(entry.recordedAt || entry.timestamp).toLocaleString('es-ES')} · ${entry.actionRecordedBy || entry.responsable || 'Sin responsable'} · ${entry.temperatura} °C · ${entry.motivoCorreccion || 'Registro original'} · ${entry.observaciones || 'Sin acción correctiva'}`;
-          audit.appendChild(line);
-          entry = recordsCache.find(r => r.id === entry.supersedesId);
-        }
+        audit.addEventListener('toggle', () => {
+          if (!audit.open || audit.childElementCount > 1) return;
+          const visited = new Set();
+          let entry = rec;
+          while (entry && !visited.has(entry.id)) {
+            visited.add(entry.id);
+            const line = document.createElement('p');
+            const recorded = new Date(entry.recordedAt || entry.timestamp);
+            const time = Number.isFinite(recorded.getTime()) ? auditFormatter.format(recorded) : '';
+            line.textContent = `${time} · ${entry.actionRecordedBy || entry.responsable || 'Sin responsable'} · ${entry.temperatura} °C · ${entry.motivoCorreccion || 'Registro original'} · ${entry.observaciones || 'Sin acción correctiva'}`;
+            audit.appendChild(line);
+            entry = recordsById.get(entry.supersedesId);
+          }
+        });
         card.querySelector('.history-body').appendChild(audit);
       }
-      listEl.appendChild(card);
+      fragment.appendChild(card);
     });
+    listEl.appendChild(fragment);
   }
 
   function renderManageDevicesView() {
@@ -730,7 +822,7 @@
         if (recordsCache.some(r => r.equipoId === dev.id)) return showSnackbar('No se puede eliminar un equipo con historial. Desactívalo en Editar.');
         if (confirm(`¿Eliminar "${dev.nombre}"?`)) {
           await dbDelete(STORE_DEVICES, dev.id);
-          await loadAllData();
+          await loadDevices();
           renderAll();
           showSnackbar('Equipo eliminado');
         }
@@ -742,7 +834,8 @@
   function switchView(targetId) {
     document.querySelectorAll('.view-section').forEach(s => s.classList.toggle('active', s.id === targetId));
     document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.target === targetId));
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (targetId === 'view-history' && historyNeedsRender) renderHistoryView();
+    window.scrollTo({top:0, behavior:'instant'});
   }
 
   function openRecordForDevice(deviceId) {
@@ -939,7 +1032,7 @@
       for (const d of devices) { const n = normalizeDevice(d); if (newDevices.has(n.id)) throw new Error('Equipo duplicado en ZIP'); newDevices.set(n.id, n); }
       for (const r of records) { const n = normalizeRecord(r); if (newRecords.has(n.id)) throw new Error('Registro duplicado en ZIP'); newRecords.set(n.id, n); }
       const existingDevices = new Set((await dbGetAll(STORE_DEVICES)).map(d => String(d.id)));
-      const existingRecords = new Set((await dbGetAll(STORE_RECORDS)).map(r => String(r.id)));
+      const existingRecords = await existingRecordIds();
       const newDs = [...newDevices.values()].filter(d => !existingDevices.has(d.id));
       const newRs = [...newRecords.values()].filter(r => !existingRecords.has(r.id));
       const cleaningAdds = [];
@@ -976,11 +1069,11 @@
     document.getElementById('actionForm').addEventListener('submit', async e => {
       e.preventDefault();
       if (savingAction) return;
-      const base = recordsCache.find(r => r.id === actionTargetId);
+      const base = recordsById.get(actionTargetId);
       const notes = document.getElementById('actionNotes').value.trim();
       const author = document.getElementById('actionAuthor').value.trim();
       if (!base || !notes || !author) return showSnackbar('Indica la acción y quién la añadió.');
-      if (!RecordCore.effective(recordsCache).some(r => r.id === base.id)) return showSnackbar('El registro cambió. Vuelve a abrirlo desde Historial.');
+      if (!effectiveRecords.some(r => r.id === base.id)) return showSnackbar('El registro cambió. Vuelve a abrirlo desde Historial.');
       savingAction = true;
       document.getElementById('btnSaveAction').disabled = true;
       try {
@@ -989,7 +1082,7 @@
           registroTipo:'correction', supersedesId:base.id, recordedAt:now,
           motivoCorreccion:'Ampliación de acción correctiva', actionRecordedBy:author,
           observaciones:[base.observaciones, notes].filter(Boolean).join('\n')});
-        await loadAllData(); renderAll();
+        renderAll();
         document.getElementById('actionModal').classList.add('hidden');
         showSnackbar('Acción añadida. Medición e historial conservados.');
       } catch (error) { showSnackbar('No se pudo guardar: ' + error.message); }
@@ -1083,7 +1176,7 @@
             if(!Number.isFinite(measuredAt)||measuredAt>now||measuredAt<now-366*86400000||!reason)
               return showSnackbar('Indica la hora real de medición (máx. 1 año) y motivo del registro posterior.');
           } else if(mode==='correction') {
-            base=recordsCache.find(r=>r.id===correctionTargetId);
+            base=recordsById.get(correctionTargetId);
             reason=document.getElementById('correctionReason').value.trim();
             if(!base||!RecordCore.isMeasurement(base)||!reason)return showSnackbar('Selecciona el registro y explica la corrección.');
             measuredAt=base.timestamp;
@@ -1102,7 +1195,6 @@
             supersedesId:mode==='correction'?base.id:null};
           await dbAddRecord(record);
         }
-        await loadAllData();
         tempInput.value='';document.getElementById('recordNotesInput').value='';
         document.getElementById('priorReason').value='';document.getElementById('omittedReason').value='';
         document.getElementById('recordEmployeeInput').value='';
@@ -1114,11 +1206,19 @@
       finally { savingRecord = false; document.getElementById('btnSaveRecord').disabled = false; }
     });
 
-    document.getElementById('historyFilterDevice').addEventListener('change', renderHistoryView);
-    document.getElementById('historyFilterDate').addEventListener('change', renderHistoryView);
-    document.getElementById('btnFilterToday').addEventListener('click', () => { document.getElementById('historyFilterDate').value = getTodayISO(); showOnlyAlertsHistory = false; renderHistoryView(); });
-    document.getElementById('btnFilterAlerts').addEventListener('click', () => { showOnlyAlertsHistory = !showOnlyAlertsHistory; renderHistoryView(); });
-    document.getElementById('btnFilterClear').addEventListener('click', () => { document.getElementById('historyFilterDevice').value = 'ALL'; document.getElementById('historyFilterDate').value = ''; showOnlyAlertsHistory = false; renderHistoryView(); });
+    document.getElementById('historyFilterDevice').addEventListener('change', resetHistoryPage);
+    document.getElementById('historyFilterDate').addEventListener('change', resetHistoryPage);
+    document.getElementById('btnFilterToday').addEventListener('click', () => { document.getElementById('historyFilterDate').value = getTodayISO(); showOnlyAlertsHistory = false; resetHistoryPage(); });
+    document.getElementById('btnFilterAlerts').addEventListener('click', () => { showOnlyAlertsHistory = !showOnlyAlertsHistory; resetHistoryPage(); });
+    document.getElementById('btnFilterClear').addEventListener('click', () => { document.getElementById('historyFilterDevice').value = 'ALL'; document.getElementById('historyFilterDate').value = ''; showOnlyAlertsHistory = false; resetHistoryPage(); });
+
+    for (const [id, delta] of [['historyPrevious', -1], ['historyNext', 1]]) {
+      document.getElementById(id).addEventListener('click', () => {
+        temperaturePage += delta;
+        renderHistoryView();
+        document.getElementById('historyResultsCount').scrollIntoView({block:'start'});
+      });
+    }
 
     document.getElementById('btnOpenAddDevice').addEventListener('click', () => openDeviceModal(null));
     document.getElementById('btnCloseDeviceModal').addEventListener('click', () => document.getElementById('deviceModal').classList.add('hidden'));
@@ -1143,7 +1243,7 @@
           activo: document.getElementById('deviceActiveInput').checked,
           createdAt: (devicesCache.find(d=>d.id===document.getElementById('deviceIdInput').value)||{}).createdAt||Date.now()
         });
-        await loadAllData();
+        await loadDevices();
         renderAll();
         document.getElementById('deviceModal').classList.add('hidden');
         showSnackbar('Equipo guardado');
@@ -1164,7 +1264,7 @@
       resetEntryMode();
       if (window.RTCleaning) {
         try {
-          await window.RTCleaning.attach({db:dbInstance, showSnackbar, saveFile, getCompany:displayCompanyName, switchView});
+          window.RTCleaning.attach({db:dbInstance, showSnackbar, saveFile, getCompany:displayCompanyName, switchView, loadExportTools});
           document.getElementById('navCleaning').disabled = false;
         }
         catch (error) { showSnackbar('No se pudo iniciar Limpieza: ' + error.message); }

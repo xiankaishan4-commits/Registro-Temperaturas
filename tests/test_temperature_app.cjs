@@ -93,6 +93,8 @@ async function exportZip(page) {
     },photo.toString('base64'));
     await page.goto(base+'/index.html');
     await waitFor(page,()=>document.querySelector('#manageDevicesList').children.length===2);
+    assert.equal(await page.locator('.history-card').count(),0);
+    assert.equal(await page.evaluate(()=>typeof ExcelJS),'undefined');
     let data=await readDB(page);
     assert.equal(data.records.length,2); assert(data.records.find(r=>r.id==='legacy-record').foto.startsWith('data:image/png;base64,'));
     assert.equal(await page.locator('#companyNameDisplay').textContent(),'Empresa anterior 食品');
@@ -191,6 +193,7 @@ async function exportZip(page) {
     for(const key of ['temperatura','foto','fotoCapturadaEn','responsable','timestamp','fecha','minTemp','maxTemp','equipoId','fueraDeRango']) assert.deepEqual(action[key],corrected[key],key);
     assert.equal(action.supersedesId,corrected.id);
     await correctedCard.locator('summary').click();
+    await correctedCard.locator('details p').first().waitFor();
     assert((await correctedCard.locator('details').textContent()).includes('Marta'));
     assert((await correctedCard.locator('details').textContent()).includes('-17.5'));
     // Both sides of independent bounds, including exact boundaries, never coerce readings.
@@ -311,6 +314,45 @@ async function exportZip(page) {
     assert.deepEqual(await readDB(restored),merged);
     await restored.reload(); await waitFor(restored,()=>document.querySelector('#manageDevicesList').children.length===7);
     assert.deepEqual(await readDB(restored),merged); assert.equal(await restored.locator('#companyNameDisplay').textContent(),'Empresa nueva 食品');
+    // Large temperature history must stay bounded in the DOM while preserving older records.
+    await page.evaluate(async () => {
+      const db = await new Promise(resolve => {
+        const request = indexedDB.open('ShanTemperaturasDB');
+        request.onsuccess = () => resolve(request.result);
+      });
+      const transaction = db.transaction('registros','readwrite');
+      const store = transaction.objectStore('registros');
+      for (let i=0; i<55; i++) {
+        store.add({id:'pagination-'+i, equipoId:'old-device', temperatura:2, fecha:'2024-01-01',
+          timestamp:new Date(2024,0,1,12,0,i).getTime(), responsable:'Página '+i});
+      }
+      await new Promise((resolve,reject) => {
+        transaction.oncomplete = resolve;
+        transaction.onabort = () => reject(transaction.error);
+      });
+      db.close();
+    });
+    await page.reload();
+    await waitFor(page,()=>document.querySelector('#manageDevicesList').children.length===7);
+    assert.equal(await page.locator('.history-card').count(),0);
+    await nav(page,'history');
+    await page.locator('#historyFilterDevice').selectOption('old-device');
+    await page.locator('#historyFilterDate').fill('2024-01-01');
+    assert.equal(await page.locator('.history-card').count(),50);
+    assert.match(await page.locator('#historyResultsCount').textContent(),/1–50 de 55/);
+    await page.locator('#historyNext').click();
+    assert.equal(await page.locator('.history-card').count(),5);
+    assert.match(await page.locator('.history-card').last().textContent(),/Página 0/);
+    await page.locator('#historyPrevious').click();
+    assert.equal(await page.locator('.history-card').count(),50);
+
+    await nav(page,'reports');
+    assert.equal(await page.evaluate(()=>typeof ExcelJS),'undefined');
+    const workbookDownload=page.waitForEvent('download');
+    await page.locator('#btnExportExcel').click();
+    const workbookPath=await (await workbookDownload).path();
+    assert.equal(fs.readFileSync(workbookPath).subarray(0,2).toString(),'PK');
+    assert.equal(await page.evaluate(()=>typeof ExcelJS.Workbook),'function');
     assert.deepEqual(errors,[]); fs.unlinkSync(zip); await clean.close();
     console.log('Browser: five categories, independent decimal limits, legacy migration, required fields, AHT morning/evening, red alert, correction, persistence, ZIP/JSON merge, photos and corrupt backup passed');
   } finally {await browser.close(); server.close();}
