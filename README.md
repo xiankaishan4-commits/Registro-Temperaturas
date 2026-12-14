@@ -64,9 +64,9 @@ Las compilaciones de producción utilizan una única firma persistente (PKCS12).
 - **Informes → Exportar informe PDF**: un PDF A4 legible con dispositivo, fecha y hora real de medición, temperatura, responsable y foto integrada. Disponible un acceso directo **PDF de hoy** en Inicio.
 - **Informes → Exportar CSV**: tabla con columnas para Excel, sin imágenes.
 - **Equipos → Copias de seguridad**: ZIP completo con `backup_datos.json` y fotos base64 conservadas; exportación técnica JSON opcional y restauración aditiva desde ZIP/JSON.
-- El ZIP de transporte del generador PDF es **interno**, no es la copia de seguridad ni se muestra en Android.
+- Desde la versión 1.7.0 los informes se generan localmente. El ZIP de informes contiene solo documentos PDF.
 - Los registros omitidos se muestran sin hora ni temperatura inventadas; no se añade el texto «Registro tardío» al informe. Se mantiene la auditoría interna.
-- Límite de 180 registros por PDF para proteger memoria del teléfono. Si hay más, filtra por fechas/equipo y genera varios informes.
+- El límite anterior de 180 controles se eliminó en la versión 1.7.0.
 - No se modifica el esquema IndexedDB, los IDs, los datos guardados ni el formato de backup v2.
 - Se mantiene el paquete `com.shanfoodsgroup.temperaturas`, el certificado de firma permanente y se incrementa `versionCode` a 5 para permitir actualización de v1.2.1.
 
@@ -102,3 +102,13 @@ La exportación `.xlsx` utiliza ahora **Desde / Hasta** y **Equipo** como PDF y 
 - Al final de Ajustes se muestra la versión de `BuildConfig.VERSION_NAME` (fuente única: `app/build.gradle`) y Buscar actualizaciones. La consulta HTTPS solo lee el último Release oficial de este repositorio; no transmite mediciones, fotos ni datos de empresa. Informa de versión actual/nueva, falta de APK, fallo de red/consulta y tiempo agotado. Los enlaces se abren en el navegador; no hay instalación automática.
 - Versión 1.6.1, versionCode 11. Mismo paquete, origen WebView, bases locales y certificado permanente que v1.6.0. Actualizar sobre la aplicación existente, sin desinstalar ni borrar datos.
 - CI ejecuta regresiones, compila y valida certificado, paquete y versión embebida. Publica primero como borrador, descarga y compara los bytes, publica el Release y verifica la descarga pública. Nunca reemplaza un APK publicado distinto.
+
+## v1.7.0 — Informes semanales con fotos
+
+En **Informes**, elige equipo y fechas. **7 días** genera un único PDF, aunque haya más de 180 controles. También se mantienen juntos los periodos de hasta 13 días y los informes de hasta 180 controles.
+
+Para intervalos mayores con más de 180 controles, la aplicación reparte las fechas en bloques de al menos siete días. En noviembre se cubren los días 1–8, 9–16, 17–23 y 24–30. Se omiten los bloques vacíos. Un único bloque se guarda como PDF y varios se guardan juntos en un ZIP de informes. Extrae los PDF desde Archivos. No uses ese ZIP para restaurar datos.
+
+Cada fotografía se adapta al tamaño de impresión. El original y el historial local se conservan. Cada parte terminada se escribe en el archivo temporal de Android antes de generar la siguiente. La aplicación solicita un solo destino al terminar. Las copias completas ZIP/JSON siguen disponibles en Ajustes.
+
+Se incluyen el registro de limpieza y sus informes, la paginación del historial y los canales de actualizaciones de la serie 1.7.0 Beta. El paquete y el certificado se mantienen. El código de versión sube a 16.

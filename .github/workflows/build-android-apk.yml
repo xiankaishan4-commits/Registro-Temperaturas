@@ -72,6 +72,18 @@ jobs:
           node --check app/src/main/assets/records-core.js
           node --check app/src/main/assets/report-core.js
           node --check app/src/main/assets/excel-core.js
+          node --check app/src/main/assets/cleaning-core.js
+          node --check app/src/main/assets/cleaning.js
+          node --check app/src/main/assets/cleaning-export.js
+
+      - name: Verificar bibliotecas y fuente offline de limpieza
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          root = pathlib.Path('app/src/main/assets/cleaning-vendor')
+          for name, expected in json.loads((root / 'SHA256.json').read_text()).items():
+              assert hashlib.sha256((root / name).read_bytes()).hexdigest() == expected, name
+          PY
 
       - name: Probar reglas de historial e informes
         run: |
@@ -80,6 +92,8 @@ jobs:
           node tests/test_updates.cjs
           node tests/test_report_core.cjs
           node tests/test_excel_core.cjs
+          node tests/test_cleaning_core.cjs
+          node tests/test_cleaning_exports.cjs
 
       - name: Validar estructura y compatibilidad
         run: python3 -m unittest discover -s tests -v
@@ -91,6 +105,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/rt-browser" --no-save --no-package-lock playwright@1.56.1
           "$RUNNER_TEMP/rt-browser/node_modules/.bin/playwright" install --with-deps chromium
           NODE_PATH="$RUNNER_TEMP/rt-browser/node_modules" node tests/test_temperature_app.cjs
+          NODE_PATH="$RUNNER_TEMP/rt-browser/node_modules" node tests/test_cleaning_app.cjs
 
       # All secret values are available only within the runner, never committed.
       - name: Validar GitHub Secrets de firma

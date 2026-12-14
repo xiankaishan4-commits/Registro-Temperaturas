@@ -530,16 +530,38 @@
       const filter = filterOverride || exportFilter();
       const rows = reportRows(filter);
       if (!rows.length) return showSnackbar('No hay controles registrados para el periodo seleccionado.');
-      if (!window.AndroidBridge || typeof window.AndroidBridge.begin !== 'function') {
-        return showSnackbar('Para crear el informe PDF con fotografías usa la aplicación Android.');
-      }
       const selectedDevice = devicesCache.find(d => String(d.id) === String(filter.deviceId));
-      const entries = RTReports.packageReport(rows, {...filter, company:displayCompanyName(), equipoNombre:selectedDevice ? selectedDevice.nombre : 'Todos los equipos'});
-      const packageZip = createStoredZip(entries);
-      // Archivo temporal privado para el motor PDF nativo. No se muestra ni se exporta al usuario.
-      await nativeExport(packageZip, 'informe_interno.zip', 'pdfReport');
-      showSnackbar('Generando el PDF con fotografías. Selecciona dónde guardarlo.');
-    } catch(e) { showSnackbar('Error al crear el informe PDF: ' + e.message); }
+      const options = {company:displayCompanyName(), equipoNombre:selectedDevice ? selectedDevice.nombre : 'Todos los equipos'};
+      const {parts, name} = RTReports.plan(rows, filter);
+      const status = document.getElementById('pdfProgress');
+      status.textContent = 'Preparando ' + rows.length + ' controles…';
+      await loadExportScript('cleaning-vendor/pdf-lib.min.js');
+      // Keep just one PDF in JS. On Android each completed part goes straight
+      // to the private export stream. Only finish() opens a single save dialog.
+      async function* reports() {
+        const archive = parts.length > 1 ? zipWriter() : null;
+        for (const part of parts) {
+          const data = await RTReports.render(part, options, count => {
+            status.textContent = 'PDF ' + part.number + ' de ' + parts.length + ' · ' + count + ' de ' + part.rows.length + ' controles';
+          });
+          yield new Blob(archive ? archive.add({name:part.name,data}) : [data]);
+        }
+        if (archive) yield new Blob(archive.finish());
+      }
+      if (window.AndroidBridge) await nativeExport(reports(), name);
+      else {
+        const blobs = [];
+        for await (const blob of reports()) blobs.push(blob);
+        await saveFile(new Blob(blobs, {type:parts.length > 1 ? 'application/zip' : 'application/pdf'}), name);
+      }
+      const message = (parts.length > 1 ? parts.length + ' PDF en un ZIP' : 'PDF preparado') + ' · ' + rows.length + ' controles. Selecciona dónde guardar el archivo.';
+      status.textContent = message;
+      showSnackbar(message);
+    } catch(e) {
+      const message = 'Error al crear el informe PDF: ' + e.message;
+      document.getElementById('pdfProgress').textContent = message;
+      showSnackbar(message);
+    }
     finally {
       pdfExportBusy = false;
       if (btn) btn.disabled = false;
@@ -882,10 +904,10 @@
     return (crc ^ 0xFFFFFFFF) >>> 0;
   }
 
-  function createStoredZip(files) {
-    const enc = new TextEncoder(), localParts = [], centralParts = [];
+  function zipWriter() {
+    const enc = new TextEncoder(), centralParts = [];
     let offset = 0;
-    files.forEach(f => {
+    function add(f) {
       const nameB = enc.encode(f.name);
       const dataB = f.data instanceof Uint8Array ? f.data : enc.encode(String(f.data));
       const crc = crc32(dataB), size = dataB.length;
@@ -893,7 +915,8 @@
       lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint32(14, crc, true);
       lv.setUint32(18, size, true); lv.setUint32(22, size, true); lv.setUint16(26, nameB.length, true);
       lh.set(nameB, 30);
-      localParts.push(lh, dataB);
+      if (offset + lh.length + size > 0xffffffff || centralParts.length >= 65534)
+        throw new Error('El ZIP supera el tamaño permitido. Reduce el intervalo.');
 
       const ch = new Uint8Array(46 + nameB.length), cv = new DataView(ch.buffer);
       cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true);
@@ -902,12 +925,22 @@
       ch.set(nameB, 46);
       centralParts.push(ch);
       offset += lh.length + size;
-    });
-    const cSize = centralParts.reduce((a, p) => a + p.length, 0);
-    const eocd = new Uint8Array(22), ev = new DataView(eocd.buffer);
-    ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, files.length, true);
-    ev.setUint16(10, files.length, true); ev.setUint32(12, cSize, true); ev.setUint32(16, offset, true);
-    return new Blob([...localParts, ...centralParts, eocd], { type: 'application/zip' });
+      return [lh, dataB];
+    }
+    function finish() {
+      const cSize = centralParts.reduce((a, p) => a + p.length, 0);
+      if (offset + cSize + 22 > 0xffffffff) throw new Error('El ZIP supera el tamaño permitido.');
+      const eocd = new Uint8Array(22), ev = new DataView(eocd.buffer);
+      ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, centralParts.length, true);
+      ev.setUint16(10, centralParts.length, true); ev.setUint32(12, cSize, true); ev.setUint32(16, offset, true);
+      return [...centralParts, eocd];
+    }
+    return {add, finish};
+  }
+
+  function createStoredZip(files) {
+    const archive = zipWriter();
+    return new Blob([...files.flatMap(archive.add), ...archive.finish()], {type:'application/zip'});
   }
 
   async function extractStoredZip(buf) {
@@ -931,20 +964,27 @@
     return out;
   }
 
-  async function nativeExport(blob, name, mode = 'save') {
+  let nativeBusy = false;
+  async function nativeExport(source, name, mode = 'save') {
     const bridge = window.AndroidBridge;
     if (!bridge || typeof bridge.begin !== 'function' || typeof bridge.append !== 'function' || typeof bridge.finish !== 'function') throw new Error('Interfaz de Android no disponible');
-    bridge.begin(name);
+    if (nativeBusy) throw new Error('Hay otra exportación en curso.');
+    nativeBusy = true;
     try {
+      bridge.begin(name);
       const step = 64 * 1024;
-      for (let i = 0; i < blob.size; i += step) {
-        const bytes = new Uint8Array(await blob.slice(i, i + step).arrayBuffer());
-        let binary = '';
-        for (let j = 0; j < bytes.length; j++) binary += String.fromCharCode(bytes[j]);
-        bridge.append(btoa(binary));
+      for await (const blob of (source instanceof Blob ? [source] : source)) {
+        for (let i = 0; i < blob.size; i += step) {
+          const bytes = new Uint8Array(await blob.slice(i, i + step).arrayBuffer());
+          let binary = '';
+          for (let j = 0; j < bytes.length; j += 8192)
+            binary += String.fromCharCode(...bytes.subarray(j, j + 8192));
+          bridge.append(btoa(binary));
+        }
       }
       bridge.finish(mode);
     } catch (err) { bridge.cancel(); throw err; }
+    finally { nativeBusy = false; }
   }
 
   // El formato SHANFOODSGROUP_M3 v2 y todos los datos y fotos se mantienen sin cambios.

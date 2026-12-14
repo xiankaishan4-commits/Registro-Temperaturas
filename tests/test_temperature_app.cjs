@@ -256,9 +256,9 @@ async function exportZip(page) {
       draft:false, prerelease:true, tag_name:tag, html_url:repo+'/releases/tag/'+tag,
       assets:[{state:'uploaded',size:50,browser_download_url:repo+'/releases/download/'+tag+'/app.apk'}]
     });
-    const newerBeta = betaRelease('v1.7.0-beta.10');
+    const newerBeta = betaRelease('v1.8.0-beta.10');
     const pages = [
-      [...Array(29).fill({...newerBeta,prerelease:false}), betaRelease('v1.7.0-beta.9')],
+      [...Array(29).fill({...newerBeta,prerelease:false}), betaRelease('v1.8.0-beta.9')],
       [{...newerBeta,draft:true}, betaRelease('v2.0.0-rc.1'), newerBeta]
     ];
     await page.evaluate(pages => {
@@ -270,7 +270,7 @@ async function exportZip(page) {
     }, pages);
     assert.equal(await channel.inputValue(),'stable');
     await channel.selectOption('beta');
-    await checkUpdate('Nueva versión Beta disponible: v1.7.0-beta.10');
+    await checkUpdate('Nueva versión Beta disponible: v1.8.0-beta.10');
     assert.deepEqual(await page.evaluate(()=>window.requestedBetaPages), [[true,1],[true,2]]);
     assert.equal(await page.locator('#updateLinks a').last().getAttribute('href'),newerBeta.assets[0].browser_download_url);
     await page.reload();
@@ -353,6 +353,7 @@ async function exportZip(page) {
     const workbookPath=await (await workbookDownload).path();
     assert.equal(fs.readFileSync(workbookPath).subarray(0,2).toString(),'PK');
     assert.equal(await page.evaluate(()=>typeof ExcelJS.Workbook),'function');
+    await require('./check_photo_reports.cjs')(page);
     assert.deepEqual(errors,[]); fs.unlinkSync(zip); await clean.close();
     console.log('Browser: five categories, independent decimal limits, legacy migration, required fields, AHT morning/evening, red alert, correction, persistence, ZIP/JSON merge, photos and corrupt backup passed');
   } finally {await browser.close(); server.close();}

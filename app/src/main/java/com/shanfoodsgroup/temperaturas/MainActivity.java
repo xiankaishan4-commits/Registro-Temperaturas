@@ -228,20 +228,7 @@ public class MainActivity extends Activity {
     }
 
     private class BackupBridge{
-        // Large photo reports arrive as an offline, private ZIP stream via begin/append/finish.
-        // The ZIP is converted into a human-readable PDF and never offered as a backup.
-        private void generatePdfReport(File input) {
-            File pdf = new File(getCacheDir(), "pdf_report_" + System.currentTimeMillis() + ".pdf");
-            try {
-                PdfReportWriter.write(input, pdf);
-                main.post(() -> exportFile(pdf, "Informe_Temperaturas_" +
-                    new java.text.SimpleDateFormat("yyyy-MM-dd_HHmm", java.util.Locale.ROOT)
-                        .format(new java.util.Date()) + ".pdf", "save"));
-            } catch (Exception e) {
-                pdf.delete();
-                toast("No se ha podido generar el PDF: " + e.getMessage());
-            } finally { input.delete(); }
-        }
+        // PDF, ZIP and spreadsheet exports use the same chunked file stream.
         @JavascriptInterface public void begin(String filename){
             synchronized(backupLock){
                 closeStream();
@@ -267,14 +254,7 @@ public class MainActivity extends Activity {
                 final String name=pendingFilename;
                 workingFile=null;
                 if(file==null)throw new IllegalStateException("No hay copia");
-                if("pdfReport".equals(mode)) {
-                    if (!"informe_interno.zip".equals(name)) {
-                        file.delete(); throw new IllegalArgumentException("Paquete PDF no válido");
-                    }
-                    new Thread(() -> generatePdfReport(file), "temperaturas-pdf-offline").start();
-                } else {
-                    main.post(()->exportFile(file,name,"share".equals(mode)?"share":"save"));
-                }
+                main.post(()->exportFile(file,name,"share".equals(mode)?"share":"save"));
             }
         }
         @JavascriptInterface public void cancel(){

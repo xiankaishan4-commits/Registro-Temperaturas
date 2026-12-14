@@ -47,12 +47,13 @@ def main():
         assert not exact or (len(exact) == 1 and exact[0]['object']['type'] == 'commit' and exact[0]['object']['sha'] == source)
         notes = f'''# Registro de Temperaturas {tag}
 
-- Versión {version}, versionCode {code}; Android 10 o posterior.
-- Temperaturas reales guardables dentro o fuera del rango propio de cada equipo, con alerta roja. Acción correctiva opcional.
-- Acciones posteriores con autor, fecha y auditoría sin alterar la medición original.
-- Versión instalada desde BuildConfig y búsqueda manual de actualizaciones oficiales en Ajustes.
-- Se conservan equipos, fotos, responsables, fechas, historial y copias ZIP/JSON. Sin instalación automática.
-- Paquete: `com.shanfoodsgroup.temperaturas`; misma firma permanente que v1.6.0.
+- Android 10 o posterior · Versión {version} · Código {code}.
+- En Informes, 7 días genera un solo PDF con fotografías incluso si hay más de 180 controles.
+- Si se superan 180 controles en 14 días o más, los PDF se organizan por periodos de al menos una semana. Se omiten periodos sin registros. Cuando hay varios PDF se guardan juntos en un ZIP con una sola selección de destino.
+- Para un noviembre completo con registros en las cuatro partes, los periodos son del 1 al 8, del 9 al 16, del 17 al 23 y del 24 al 30.
+- El ZIP de informes solo contiene PDF. Las fotos originales permanecen en el teléfono y en las copias de seguridad de Ajustes.
+- Incluye Limpieza, historial paginado, exportación a Excel y búsqueda manual de actualizaciones.
+- Paquete `com.shanfoodsgroup.temperaturas` con la misma firma permanente de v1.6.1 y v1.7.0-beta.4.
 - Certificado SHA-256: `CA948872880E588B54F63077AC25BDDCC13CE8C5126CBC38AF27DC26B30129CA`.
 - Commit: `{source}`.
 - [Compilación y pruebas](https://github.com/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}).
