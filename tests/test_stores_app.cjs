@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http'),os=require('node:os');
 const {chromium}=require('playwright');const root=path.resolve(__dirname,'../app/src/main/assets');
-const server=http.createServer((req,res)=>{const file=path.resolve(root,'.'+new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)){res.writeHead(404);return res.end();}try{res.setHeader('Content-Type',file.endsWith('.js')?'application/javascript':file.endsWith('.ttf')?'font/ttf':file.endsWith('.css')?'text/css':'text/html');res.end(fs.readFileSync(file));}catch{res.writeHead(404);res.end();}});
+const server=http.createServer((req,res)=>{const file=path.resolve(root,'.'+new URL(req.url,'http://localhost').pathname);if(!file.startsWith(root+path.sep)){res.writeHead(404);return res.end();}try{res.setHeader('Content-Type',file.endsWith('.webp')?'image/webp':file.endsWith('.js')?'application/javascript':file.endsWith('.ttf')?'font/ttf':file.endsWith('.css')?'text/css':'text/html');res.end(fs.readFileSync(file));}catch{res.writeHead(404);res.end();}});
 const {execFileSync}=require('node:child_process');
 const errors=[];
 const ready=page=>page.waitForSelector('#navCleaning:not([disabled])');
@@ -56,12 +56,51 @@ with zipfile.ZipFile(sys.argv[1],"w") as z: z.writestr("backup_datos.json",sys.s
     await p.click('#startTemplate');
     await p.click('#useTemplate');
     await p.waitForFunction(()=>document.querySelectorAll('#clPlans [data-plan-edit]').length===31);
+    // All legacy preset ids get distinct local illustrations before any task is completed.
+    const pictureKeys=await p.locator('#clPlans [data-picture]').evaluateAll(els=>els.map(e=>e.dataset.picture));
+    assert.equal(new Set(pictureKeys).size,31);
+    assert.equal(await p.locator('#clPlans [data-picture="oven"]').count(),1);
+    assert.equal(await p.locator('#clPlans [data-picture="toilet"]').count(),1);
+    assert.equal(await p.locator('#clPlans [data-picture="cart"]').count(),1);
+    const dimensions=await p.locator('#clPlans .task-picture > span').first().evaluate(async s=>{
+      const src=getComputedStyle(s).backgroundImage.match(/url\(["']?([^"')]+)/)[1];
+      if(new URL(src).origin!==location.origin)throw Error('Remote artwork');
+      const img=new Image();img.src=src;await img.decode();
+      return [img.naturalWidth,img.naturalHeight];
+    });
+    assert.deepEqual(dimensions,[1254,1254]);
     await p.click('#clAddPeriodic');
     await p.fill('#clPlanArea','Con foto obligatoria');
+    await p.click('#clPicturePanel summary');
+    assert.equal(await p.locator('#clPictureOptions [data-picture]').count(),36);
+    await p.click('#clPictureOptions [data-art="sink"]');
+    await p.locator('#clPicturePreview [data-picture="sink"]').waitFor();
     await p.selectOption('#clPhotoMode','required');
     await p.click('#clPlanForm button[type=submit]');
     await p.waitForSelector('#clPlanModal',{state:'hidden'});
     await p.click('[data-cl-tab="clDaily"]');
+    for(const width of [320,360,430]){
+      await p.setViewportSize({width,height:800});
+      assert(await p.locator('#clDailyRows .task-line').evaluateAll(lines=>lines.length>0&&lines.every(line=>{
+        const art=line.querySelector('.task-picture > span')?.getBoundingClientRect();
+        const tick=line.querySelector('[data-tick]').getBoundingClientRect();
+        const title=line.querySelector('strong').getBoundingClientRect();
+        return art&&art.height>=24&&art.width>=24&&art.left>=0&&art.right<=title.left&&
+          title.right<=tick.left&&tick.right<=innerWidth&&line.scrollWidth<=line.clientWidth+1;
+      })),`Visible pictures and tick targets at ${width}px`);
+    }
+    await p.setViewportSize({width:360,height:800});
+    await p.click('[data-cl-tab="clPeriodic"]');
+    await p.locator('#clPeriodicRows [data-picture="sink"]').waitFor();
+    await p.click('[data-cl-tab="clHistory"]');
+    await p.locator('#clHistoryRows [data-picture="sink"]').first().waitFor();
+    await p.click('[data-cl-tab="clDaily"]');
+    const customRow=p.locator('#clDailyRows article').filter({hasText:'Con foto obligatoria'});
+    await customRow.locator('[data-picture="sink"]').waitFor();
+    await customRow.locator('[data-complete]').click();
+    await p.locator('#clRecordPicture [data-picture="sink"]').waitFor();
+    await p.click('[data-cl-close="clRecordModal"]');
+    assert.equal(await p.locator('#clDailyRows [data-proof]').count(),0);
     assert.equal((await read(p,a.id)).limpieza.events.length,0);
     await p.selectOption('#workerPick','Ana');
     await p.locator('#clDailyRows [data-tick]').first().click();
@@ -133,6 +172,7 @@ with zipfile.ZipFile(sys.argv[1],"w") as z: z.writestr("backup_datos.json",sys.s
     const copy=await read(p,a.id);
     assert.equal(copy.store.name,'Nueva A');
     assert.deepEqual(copy.limpieza,snapshot.limpieza);
+    assert.equal(copy.limpieza.plans.find(plan=>plan.area==='Con foto obligatoria').picture,'sink');
     assert.equal(copy.registros[0].storeId,a.id);
     assert.equal(copy.registros[0].temperatura,4);
     assert.equal((await read(p,b.id)).registros.length,0);

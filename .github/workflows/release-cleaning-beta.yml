@@ -73,6 +73,7 @@ jobs:
           node --check app/src/main/assets/report-core.js
           node --check app/src/main/assets/excel-core.js
           node --check app/src/main/assets/cleaning-core.js
+          node --check app/src/main/assets/cleaning-pictures.js
           node --check app/src/main/assets/cleaning.js
           node --check app/src/main/assets/stores.js
           node --check app/src/main/assets/monthly.js

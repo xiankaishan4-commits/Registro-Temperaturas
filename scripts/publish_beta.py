@@ -50,8 +50,11 @@ def main():
 
 Aplicación de prueba independiente para Android 10 o posterior. Se instala junto a la aplicación oficial y conserva los datos en su propio espacio. No desinstales la aplicación oficial.
 
+- Cada tarea de limpieza lleva una ilustración en Hoy, Periódicas, Historial y Plan. Las 31 tareas de la plantilla se reconocen automáticamente, también si ya estaban activadas.
+- En Plan puedes elegir entre 36 imágenes al añadir o modificar una tarea. Se incluyen en el APK y funcionan sin conexión. Las fotos reales de limpieza se guardan por separado.
+- Si ya usas esta BETA, actualízala sin desinstalarla. No necesitas volver a activar la plantilla ni importar una copia.
 - Descarga el APK de esta versión. Identificador com.shanfoodsgroup.temperaturas.beta, código {code}.
-- En la aplicación oficial guarda una copia ZIP. En BETA elige la tienda de destino y usa Ajustes → Restaurar copia ZIP / JSON.
+- Solo para la primera instalación, en la aplicación oficial guarda una copia ZIP. En BETA elige la tienda de destino y usa Ajustes → Restaurar copia ZIP / JSON.
 - Configura las empresas, las tiendas y el personal en Ajustes. En Limpieza → Plan puedes activar 31 tareas editables. Comprueba los productos, los turnos y las fechas con el plan vigente de tu tienda.
 - Los controles se guardan al marcar la tarea. Admite fotos, incidencias, acciones correctivas y verificación diaria. Los avisos de limpieza son opcionales por tienda activa.
 - Exportar permite seleccionar tienda, fechas, tipo de informe, fotos y destino. Las copias completas de BETA incluyen todas las tiendas.

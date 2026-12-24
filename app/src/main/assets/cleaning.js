@@ -49,7 +49,8 @@ async function open(){
  renderPanel();
 }
 function filter(){return {from:$('clFrom').value,to:$('clTo').value,area:$('clAreaFilter').value,person:$('clPersonFilter').value.trim(),shift:$('clShiftFilter').value,status:$('clStatusFilter').value};}
-const S=root.RTStores,P=root.RTPlan;
+const S=root.RTStores,P=root.RTPlan,Art=root.RTCleaningPictures;
+let pictureEditor;
 let reviews=[],lastReminder="";
 const drafts=new Map();
 const fmt=t=>completionTime.format(t);
@@ -100,20 +101,21 @@ function card(r){
   const info=done?`${esc(r.person)} · ${esc(fmt(r.completedAt))}`:r.person?'Asignada a '+esc(r.person):'';
   return `<article class="m3-card cleaning-record state-${state}">
    <div class="task-line">
-    <input class="tick" type="checkbox" aria-label="Completar ${esc(r.area)} · ${esc(r.shift)}" data-tick="${id}" ${done?'checked disabled':''}>
+    ${Art.html(r)}
     <div><strong>${esc(r.area)}</strong>
      <div class="task-time">${activePanel==='clDaily'?'':r.date+' · '}${esc(r.kind==='daily'?r.shift:P.labels[r.frequency])} · ${esc(r.plannedTime)}</div>
      <span class="${done?'cl-done':'cl-pending'}">${esc(P.status[state])}</span>
      ${info?`<div class="task-time">${info}</div>`:''}</div>
-    ${!done&&mode!=='off'?`<label class="photo-pick">${shot?'✓ Foto':mode==='required'?'📷 Foto *':'📷 Foto'}<input type="file" accept="image/*" class="hidden-file-input" data-shot="${id}"></label>`:''}
+    <label class="tick-target"><input class="tick" type="checkbox" aria-label="Completar ${esc(r.area)} · ${esc(r.shift)}" data-tick="${id}" ${done?'checked disabled':''}></label>
    </div>
    ${r.incident||r.action?`<p class="issue-text">${esc(r.incident)} · ${esc(r.action)}</p>`:''}
    ${r.notes?`<p>${esc(r.notes)}</p>`:''}
    ${shot||r.photo?`<img alt="Foto de limpieza" loading="lazy" class="proof" data-proof="${id}">`:''}
-   <div class="task-more"><details><summary>Método y producto</summary><p>${esc(guide[0])}</p><p><b>Producto</b> · ${esc(guide[1])}</p>
+   <div class="task-more"><details><summary>Método<span class="action-extra"> y producto</span></summary><p>${esc(guide[0])}</p><p><b>Producto</b> · ${esc(guide[1])}</p>
    <small>Consultar el plan vigente de la tienda y la etiqueta del producto.</small>
    ${r.storeSnapshot?`<p>${esc(r.storeSnapshot.company)} · ${esc(S.title(r.storeSnapshot))}</p>`:''}</details>
-   ${done?'':`<button class="link-btn" type="button" data-complete="${id}">Incidencia / notas</button>`}</div>
+   ${done?'':`<button class="link-btn" type="button" data-complete="${id}">Incidencia<span class="action-extra"> / notas</span></button>`}
+   ${!done&&mode!=='off'?`<label class="photo-pick">${shot?'✓ Foto':mode==='required'?'📷 Foto *':'📷 Foto'}<input type="file" accept="image/*" class="hidden-file-input" data-shot="${id}"></label>`:''}</div>
   </article>`;
 }
 function proofImages(el){
@@ -227,7 +229,7 @@ function bindFast(){
 
 function renderPlans(){
  const current=C.latest(plans);
- $('clPlans').innerHTML=current.filter(p=>p.active).map(p=>`<div class="m3-card"><strong>${esc(p.area)}</strong> · ${p.kind==='daily'?'Diaria':'Periódica'}<p>${esc(p.instructions)} · ${esc(p.assignee)}</p><p>${p.kind==='daily'?esc(p.slots.map(s=>s.name+' '+s.time).join(' / ')):esc({daily:'Cada día',weekly:'Cada semana',monthly:'Cada mes',annual:'Anual',interval:'Cada '+p.interval+' días'}[p.frequency])} · Inicio ${p.startDate}</p><button type="button" class="m3-btn m3-btn-outline" data-plan-edit="${esc(p.id)}">Modificar</button> <button type="button" class="m3-btn m3-btn-danger-outline" data-plan-delete="${esc(p.id)}">Desactivar</button></div>`).join('')||'<p>Añade áreas y tareas para empezar.</p>';
+ $('clPlans').innerHTML=current.filter(p=>p.active).map(p=>`<div class="m3-card"><div class="plan-line">${Art.html(p)}<div><strong>${esc(p.area)}</strong> · ${p.kind==='daily'?'Diaria':'Periódica'}</div></div><p>${esc(p.instructions)} · ${esc(p.assignee)}</p><p>${p.kind==='daily'?esc(p.slots.map(s=>s.name+' '+s.time).join(' / ')):esc({daily:'Cada día',weekly:'Cada semana',monthly:'Cada mes',annual:'Anual',interval:'Cada '+p.interval+' días'}[p.frequency])} · Inicio ${p.startDate}</p><button type="button" class="m3-btn m3-btn-outline" data-plan-edit="${esc(p.id)}">Modificar</button> <button type="button" class="m3-btn m3-btn-danger-outline" data-plan-delete="${esc(p.id)}">Desactivar</button></div>`).join('')||'<p>Añade áreas y tareas para empezar.</p>';
 }
 
 function workerOptions(reset=false){
@@ -322,6 +324,7 @@ function editPlan(p,kind){
  $('clPlanArea').value=p?p.area:'';$('clInstructions').value=p?p.instructions:'';$('clAssignee').value=p?p.assignee:'';
  $('clStart').value=p?p.startDate:C.date();$('clStart').min=p?'':C.date();$('clFrequency').value=p?p.frequency:'daily';$('clWeekday').value=p?p.weekday:1;$('clMonthday').value=p?p.monthday:1;$('clInterval').value=p?p.interval:15;
  $('clSlots').value=p?p.slots.map(s=>s.name+' | '+s.time).join('\n'):'Mediodía | 14:00\nNoche | 21:00';
+ pictureEditor.open(p);
  $('clPhotoMode').value=p?.photoMode||'optional';
  $('clProduct').value=p?.product||'';
  $('clTime').value=p?.time||'21:00';
@@ -359,6 +362,10 @@ async function attach(config){
  <datalist id="clPeople"></datalist>
  <div id="clPlanModal" class="m3-modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Plan de limpieza"><div class="m3-modal-sheet"><h3>Área / tarea de limpieza</h3><form id="clPlanForm">
  <input id="clPlanId" type="hidden"><input id="clKind" type="hidden"><label for="clPlanArea">Área *</label><input id="clPlanArea" class="m3-input" maxlength="120" placeholder="Horno, Baño, Panadería…" required>
+ <details id="clPicturePanel" class="pic-panel">
+  <summary><span id="clPicturePreview"></span><span>Imagen de la tarea<small id="clPictureName"></small></span><b>Cambiar</b></summary>
+  <div id="clPictureOptions" role="group" aria-label="Elegir ilustración"></div>
+ </details>
  <label for="clInstructions">Instrucciones</label><textarea id="clInstructions" class="m3-input" maxlength="2000"></textarea><label>Producto<input class="m3-input" id="clProduct" maxlength="500"></label>
  <label>Fotografía<select class="m3-select" id="clPhotoMode"><option value="optional">Opcional</option><option value="required">Obligatoria</option><option value="off">Desactivada</option></select></label>
  <label for="clAssignee">Persona responsable</label><input id="clAssignee" class="m3-input" maxlength="120" list="clPeople">
@@ -367,7 +374,8 @@ async function attach(config){
  <div id="clPeriodicFields"><label>Hora límite y aviso<input class="m3-input" type="time" required id="clTime" value="21:00"></label><input id="clFrequency" type="hidden">
  <select id="clWeekday" class="m3-select"><option value="1">Lunes</option><option value="2">Martes</option><option value="3">Miércoles</option><option value="4">Jueves</option><option value="5">Viernes</option><option value="6">Sábado</option><option value="0">Domingo</option></select><input aria-label="Día mensual" id="clMonthday" class="m3-input" type="number" min="1" max="31" value="1"><input aria-label="Cada N días" id="clInterval" class="m3-input" type="number" min="1" max="3650" value="15"></div>
  <p id="clScheduleNotice"></p><button type="submit" class="m3-btn m3-btn-primary">Guardar plan</button> <button type="button" data-cl-close="clPlanModal" class="m3-btn m3-btn-outline">Cancelar</button></form></div></div>
- <div id="clRecordModal" class="m3-modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Registrar limpieza"><div class="m3-modal-sheet"><h3 id="clRecordTitle"></h3><form id="clRecordForm"><label for="clPerson">Persona *</label><input id="clPerson" class="m3-input" list="clPeople" maxlength="120" required><label for="clStatus">Estado</label><select id="clStatus" class="m3-select"><option>Realizado</option><option>Pendiente</option></select><label>Incidencia<textarea class="m3-input" id="clIncident" maxlength="2000"></textarea></label><label>Acción correctiva<textarea class="m3-input" id="clAction" maxlength="2000"></textarea></label><label for="clNotes">Notas (opcional)</label><textarea id="clNotes" class="m3-input" maxlength="2000"></textarea><p>La fecha y hora reales se registran automáticamente al confirmar. Un control atrasado mantiene su fecha prevista.</p><button type="submit" class="m3-btn m3-btn-primary">Guardar registro</button> <button type="button" data-cl-close="clRecordModal" class="m3-btn m3-btn-outline">Cancelar</button></form></div></div>`;
+ <div id="clRecordModal" class="m3-modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Registrar limpieza"><div class="m3-modal-sheet"><div class="plan-line"><span id="clRecordPicture"></span><h3 id="clRecordTitle"></h3></div><form id="clRecordForm"><label for="clPerson">Persona *</label><input id="clPerson" class="m3-input" list="clPeople" maxlength="120" required><label for="clStatus">Estado</label><select id="clStatus" class="m3-select"><option>Realizado</option><option>Pendiente</option></select><label>Incidencia<textarea class="m3-input" id="clIncident" maxlength="2000"></textarea></label><label>Acción correctiva<textarea class="m3-input" id="clAction" maxlength="2000"></textarea></label><label for="clNotes">Notas (opcional)</label><textarea id="clNotes" class="m3-input" maxlength="2000"></textarea><p>La fecha y hora reales se registran automáticamente al confirmar. Un control atrasado mantiene su fecha prevista.</p><button type="submit" class="m3-btn m3-btn-primary">Guardar registro</button> <button type="button" data-cl-close="clRecordModal" class="m3-btn m3-btn-outline">Cancelar</button></form></div></div>`;
+ pictureEditor=Art.editor($('clPlanForm'));
  $('clFrom').value=C.date().slice(0,7)+'-01';$('clTo').value=C.date();
  $('btnOpenCleaning').onclick=open;$('clBack').onclick=()=>api.switchView('view-home');
  $('cleaningRoot').addEventListener('click',async e=>{
@@ -388,14 +396,14 @@ async function attach(config){
   if(b.dataset.planDelete&&!busy){const p=plans.find(p=>p.id===b.dataset.planDelete);if(!confirm('¿Desactivar este plan desde mañana? Se conservarán hoy y todo el historial.'))return;busy=true;try{await add(STORES[0],{...p,...api.stamp(),id:uid(),active:false,effectiveFrom:C.next(C.date()),createdAt:Date.now()});await refresh();renderPanel();}catch(err){api.showSnackbar(err.message);}finally{busy=false;}}
   if(b.dataset.complete){const id=b.dataset.complete;selected=displayedRows.get(id);if(!selected||selected.status==='Realizado')return;
    renderOptions();
-   $('clRecordForm').reset();$('clRecordTitle').textContent=selected.area+' · '+selected.date+' · '+selected.shift;$('clPerson').value=$('worker').value||selected.person;$('clIncident').value=selected.incident;$('clAction').value=selected.action;$('clNotes').value=selected.notes;$('clRecordModal').classList.remove('hidden');}
+   $('clRecordForm').reset();$('clRecordPicture').innerHTML=Art.html(selected);$('clRecordTitle').textContent=selected.area+' · '+selected.date+' · '+selected.shift;$('clPerson').value=$('worker').value||selected.person;$('clIncident').value=selected.incident;$('clAction').value=selected.action;$('clNotes').value=selected.notes;$('clRecordModal').classList.remove('hidden');}
  });
  $('clAddDaily').onclick=()=>editPlan(null,'daily');$('clAddPeriodic').onclick=()=>editPlan(null,'periodic');
  $('clPlanForm').onsubmit=async e=>{e.preventDefault();if(busy)return;busy=true;try{
   const old=plans.find(p=>p.id===$('clPlanId').value),today=C.date(),start=$('clStart').value;
   if(!old&&start<today)throw Error('Un plan nuevo no puede crear controles anteriores a hoy.');
   const slots=($('clKind').value==='daily'?$('clSlots').value:'Diaria | '+$('clTime').value).trim().split('\n').map((line,i)=>{const [name,time]=line.split('|').map(s=>s.trim());return {id:String(i),name,time};});
-  const p=C.validatePlan({...api.stamp(),preset:old?.preset||null,photoMode:$('clPhotoMode').value,product:$('clProduct').value.trim(),time:$('clTime').value,id:uid(),taskId:old?old.taskId:uid(),kind:$('clKind').value,area:$('clPlanArea').value.trim(),instructions:$('clInstructions').value.trim(),assignee:$('clAssignee').value.trim(),active:true,createdAt:Date.now(),effectiveFrom:old?C.next(today):today,startDate:start,frequency:$('clKind').value==='daily'?'daily':$('clFrequency').value,weekday:Number($('clWeekday').value),monthday:Number($('clMonthday').value),interval:Number($('clInterval').value),slots});
+  const p=C.validatePlan({...api.stamp(),preset:old?.preset||null,picture:pictureEditor.value(),photoMode:$('clPhotoMode').value,product:$('clProduct').value.trim(),time:$('clTime').value,id:uid(),taskId:old?old.taskId:uid(),kind:$('clKind').value,area:$('clPlanArea').value.trim(),instructions:$('clInstructions').value.trim(),assignee:$('clAssignee').value.trim(),active:true,createdAt:Date.now(),effectiveFrom:old?C.next(today):today,startDate:start,frequency:$('clKind').value==='daily'?'daily':$('clFrequency').value,weekday:Number($('clWeekday').value),monthday:Number($('clMonthday').value),interval:Number($('clInterval').value),slots});
   await add(STORES[0],p);await refresh();renderPanel();$('clPlanModal').classList.add('hidden');api.showSnackbar('Plan guardado. Historial conservado.');
  }catch(err){api.showSnackbar(err.message);}finally{busy=false;}};
  $('clRecordForm').onsubmit=async e=>{e.preventDefault();if(busy||!selected)return;busy=true;try{

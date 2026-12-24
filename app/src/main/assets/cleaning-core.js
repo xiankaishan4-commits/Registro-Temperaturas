@@ -15,6 +15,7 @@ function validatePlan(p){
  if(!Number.isInteger(p.weekday)||p.weekday<0||p.weekday>6||!Number.isInteger(p.monthday)||p.monthday<1||p.monthday>31||!Number.isInteger(p.interval)||p.interval<1||p.interval>3650)throw Error('Frecuencia fuera de rango');
  if(!Array.isArray(p.slots)||!p.slots.length||p.slots.length>12)throw Error('Indica de 1 a 12 turnos');
  const ids=new Set(); for(const s of p.slots){text(s.id,40,true);text(s.name,60,true);if(ids.has(s.id)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(s.time))throw Error('Turno no válido');ids.add(s.id);}
+ if(p.picture!=null&&(typeof p.picture!=='string'||!/^[a-z]{1,32}$/.test(p.picture)))throw Error('Ilustración no válida');
  if(p.product!==undefined)text(p.product,500);
  if(p.photoMode!==undefined&&!['off','optional','required'].includes(p.photoMode))throw Error('Modo de foto no válido');
  if(p.time!==undefined&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(p.time))throw Error('Hora no válida');
@@ -118,6 +119,7 @@ function prepare(plans, events) {
     if (result.length >= 50000) throw Error('Más de 50.000 controles. Selecciona un intervalo menor.');
     result.push({
      id, taskId:plan.taskId, planId:plan.id, area:plan.area, instructions:plan.instructions,
+     picture:plan.picture||null,preset:plan.preset||null,
      date:iso, shift:slot.name, kind:plan.kind, plannedTime:slot.time, status, person,
      slotId:slot.id,frequency:plan.kind==='daily'?'daily':plan.frequency,interval:plan.interval,
      dueAt:new Date(iso+'T'+slot.time+':59.999').getTime(),

@@ -18,6 +18,27 @@ const annual={...plans.at(-1),startDate:'2024-02-29'};
 assert(C.due(annual,'2025-02-28'));assert(!C.due(annual,'2025-03-01'));assert(C.due(annual,'2028-02-29'));
 const from='2026-12-01',to='2027-01-09',now=new Date('2026-12-01T16:00:00').getTime();
 const today=C.rows(plans,[],{from,to:from},from);
+require(dir+'/cleaning-pictures.js');
+const Art=RTCleaningPictures;
+assert.equal(new Set(plans.map(Art.resolve)).size,31);
+for(const p of plans){
+  assert.notEqual(Art.resolve(p),'clean',p.area);
+  assert.equal(Art.resolve(p),Art.resolve({area:'Renombrada',preset:p.preset}));
+  assert.equal(Art.resolve(p),Art.resolve({area:p.area}),p.area);
+}
+for(const [area,picture] of [['Horno 2','oven'],['Baño personal','toilet'],['Aseos','toilet'],['Carro de compra','cart'],['Lavamanos','sink'],['Pendiente clasificar','clean']]){
+  assert.equal(Art.resolve({area}),picture);
+}
+const custom={...plans[0],picture:'door'};
+const prior=C.rows([plans[0]],[],{from,to:from},from)[0];
+assert.equal(Art.resolve(prior),'bench');
+const restored=C.validateBackup(JSON.parse(JSON.stringify({schema:1,plans:[custom],events:[]})));
+assert.equal(Art.resolve(C.rows(restored.plans,[],{from,to:from},from)[0]),'door');
+assert.throws(()=>C.validatePlan({...custom,picture:'../x'}));
+assert(!Art.html({area:'<script>',picture:'"bad'}).includes('bad'));
+assert(!Art.html(custom).includes('data-proof'));
+console.log('All 31 plan illustrations, older plans, automatic label matches, custom choice and backup passed');
+
 const am=today.filter(r=>r.shift==='Mediodía'),pm=today.filter(r=>r.shift==='Noche');
 assert.equal(am.length,6);assert.equal(pm.length,6);
 const events=am.slice(0,2).map((r,i)=>{
