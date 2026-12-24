@@ -115,45 +115,55 @@
       }
       page.drawText(s, {x,y,font,size:Math.min(size, size*width/Math.max(1,w)),color});
     }
-    const perPage = 4;
+    const pages=[];
+    for(const row of rows){
+      const site=row.storeSnapshot||options.store;
+      const label=site?root.RTMonthly.identity(site):company;
+      const key=row.fecha.slice(0,7)+'|'+label;
+      const prev=pages[pages.length-1];
+      if(!prev||prev.key!==key||prev.count===4)pages.push({key,label,count:1});
+      else prev.count++;
+    }
+    let num=0,cell=0;
     for (let i=0; i<rows.length; ++i) {
-      if (i % perPage === 0) {
-        page = doc.addPage([595,842]);
-        page.drawRectangle({x:0,y:772,width:595,height:70,color:navy});
-        await text(company, 30,816,12,415,white,bold);
-        await text('REGISTRO DE TEMPERATURAS',30,788,17,410,white,bold);
-        if (part.total > 1) await text('Parte ' + part.number + ' de ' + part.total,458,789,11,110,white,bold);
-        await text(period,30,748,12,230,navy,bold);
-        await text(rows.length + ' controles   /   ' + photos + ' fotografías',327,748,10,238,muted);
-        await text('Equipo: ' + (options.equipoNombre || 'Todos los equipos'),30,730,10,535,muted);
-        await text('Control de equipos frigoríficos',30,20,9,355,muted);
-        await text('Página ' + doc.getPageCount() + ' de ' + Math.ceil(rows.length / perPage),465,20,9,105,muted);
+      if(!cell){
+        page=doc.addPage([842,595]);
+        page.drawRectangle({x:0,y:531,width:842,height:64,color:navy});
+        await text(pages[num].label,24,572,11,790,white,bold);
+        await text('REGISTRO DE TEMPERATURAS',24,545,16,480,white,bold);
+        if(part.total>1)await text('Parte '+part.number+' de '+part.total,681,547,11,130,white,bold);
+        await text(period,24,509,11,184,navy,bold);
+        await text('Equipo: '+(options.equipoNombre||'Todos los equipos'),216,509,10,337,muted);
+        await text(rows.length+' controles   /   '+photos+' fotografías',576,509,10,235,muted);
+        await text('Responsable / Firma: __________________________________',24,20,9,355,muted);
+        await text('Página '+(num+1)+' de '+pages.length,697,20,9,115,muted);
       }
-      const row = rows[i], top = 716 - (i % perPage)*170;
-      page.drawRectangle({x:30,y:top-160,width:535,height:160,color:light});
-      await text('N.º ' + (i+1) + '   /   ' + display(row.fecha) + '   ' + (row.hora || 'Sin medición'),43,top-20,10,324,blue,bold);
-      await text(row.equipo || 'Equipo sin nombre',43,top-42,13,328,navy,bold);
+      const row=rows[i],top=492-Math.floor(cell/2)*227,x=24+(cell%2)*403;
+      if(++cell===pages[num].count){cell=0;num++;}
+      page.drawRectangle({x,y:top-216,width:391,height:216,color:light});
+      await text('N.º '+(i+1)+'   /   '+display(row.fecha)+'   '+(row.hora||'Sin medición'),x+11,top-23,10,361,blue,bold);
+      await text(row.equipo||'Equipo sin nombre',x+11,top-50,13,216,navy,bold);
       const measured = row.temperatura !== '' && row.temperatura != null;
       const t = Number(String(row.temperatura).replace(',','.'));
       const alert = measured && ((row.minTemp != null && t < row.minTemp) || (row.maxTemp != null && t > row.maxTemp));
       await text(measured ? row.temperatura + ' °C' + (alert ? '    Fuera de rango' : '') : 'Sin medición',
-        43,top-66,14,325,alert || !measured ? red : navy,bold);
-      await text('Responsable: ' + (row.responsable || '—'),43,top-86,10,330);
+        x+11,top-77,13,215,alert || !measured ? red : navy,bold);
+      await text('Responsable: ' + (row.responsable || '—'),x+11,top-100,10,215);
       const notes = clean(row.observaciones);
       if (notes) {
         const chars = Array.from('Obs.: ' + notes);
-        const line = Math.max(58,Math.ceil(chars.length/4));
+        const line = Math.max(41,Math.ceil(chars.length/6));
         for (let n=0; n*line < chars.length; n++)
-          await text(chars.slice(n*line,(n+1)*line).join(''),43,top-104-n*14,9,327,muted);
+          await text(chars.slice(n*line,(n+1)*line).join(''),x+11,top-120-n*14,9,216,muted);
       }
       if (row.foto) {
         let picture;
         try { picture = await photo(doc, row.foto); }
         catch (_) { throw new Error('Foto ilegible · ' + row.equipo + ' · ' + display(row.fecha) + ' ' + row.hora); }
-        const {width,height} = picture.scaleToFit(168,132);
-        page.drawImage(picture,{x:468-width/2,y:top-80-height/2,width,height});
+        const {width,height} = picture.scaleToFit(145,164);
+        page.drawImage(picture,{x:x+307-width/2,y:top-117-height/2,width,height});
       } else {
-        await text('Sin fotografía',432,top-82,10,106,muted);
+        await text('Sin fotografía',x+263,top-118,10,106,muted);
       }
       if (i % 8 === 0 || i+1 === rows.length) progress(i+1);
     }

@@ -26,12 +26,12 @@ public final class UpdateBridge {
     @JavascriptInterface public String getVersionName() { return BuildConfig.VERSION_NAME; }
 
     @JavascriptInterface public void check(int requestId, boolean beta, int page) {
-        if (!busy.compareAndSet(false, true)) return;
+        if (!beta || !busy.compareAndSet(false, true)) return;
         new Thread(() -> {
             HttpURLConnection connection = null;
             JSONObject result;
             try {
-                String endpoint = RELEASES_API + (beta ? "?per_page=30&page=" + page : "/latest");
+                String endpoint = RELEASES_API + "?per_page=30&page=" + page;
                 connection = (HttpURLConnection) new URL(endpoint).openConnection();
                 connection.setConnectTimeout(8000);
                 connection.setReadTimeout(8000);
@@ -68,7 +68,7 @@ public final class UpdateBridge {
     }
 
     @JavascriptInterface public void openRelease(String url) {
-        if (url == null || url.matches(".*[\\s\\\\?#].*") ||
+        if (url == null || !url.contains("-beta-tiendas.") || url.matches(".*[\\s\\\\?#].*") ||
             !(url.startsWith(REPO + "tag/") || (url.startsWith(REPO + "download/") && url.endsWith(".apk")))) return;
         activity.runOnUiThread(() -> {
             try { activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }

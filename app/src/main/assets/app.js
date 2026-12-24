@@ -3,11 +3,26 @@
 
   const DB_NAME = 'ShanTemperaturasDB';
   const LEGACY_DB_NAME = 'shanfood_temperaturas_offline';
-  const STORE_DEVICES = 'equipos';
-  const STORE_RECORDS = 'registros';
-  const CLEANING_STORES = ['limpiezaPlanes', 'limpiezaEventos'];
+  let STORE_DEVICES = 'equipos';
+  let STORE_RECORDS = 'registros';
+  let CLEANING_STORES = ['limpiezaPlanes', 'limpiezaEventos'];
 
+  const shops = window.RTStores;
   let dbInstance = null;
+  let reviewStore = 'revisiones';
+  function scopeStore() {
+    const [ds,rs,ps,es,vs] = shops.names(shops.selected());
+    STORE_DEVICES=ds; STORE_RECORDS=rs; CLEANING_STORES=[ps,es]; reviewStore=vs;
+    companyName=shops.selected().company;
+    renderCompanyName();
+  }
+  async function ensureStores(names) {
+    if (names.every(n=>dbInstance.objectStoreNames.contains(n))) return;
+    dbInstance.close();
+    await initDatabase(names);
+  }
+  const storeStamp = () => ({storeId:shops.selected().id,storeSnapshot:shops.profile()});
+
   let devicesCache = [];
   let recordsCache = [];
   let effectiveRecords = [];
@@ -43,7 +58,7 @@
   function renderCompanyName() {
     document.getElementById('companyNameDisplay').textContent = displayCompanyName();
     document.getElementById('companyNameInput').value = companyName;
-    document.title = displayCompanyName() + ' — Registro de Temperaturas';
+    document.title = displayCompanyName() + ' — Temperaturas BETA';
   }
 
   function saveCompanyName(value) {
@@ -90,20 +105,20 @@
 
   // Use a fixed database for the modern UI, not the first unrelated IndexedDB
   // reported by indexedDB.databases(). Keep the original Android DB untouched.
-  async function initDatabase() {
+  async function initDatabase(names = [STORE_DEVICES,STORE_RECORDS,...CLEANING_STORES,reviewStore,shops.DIRECTORY]) {
     return new Promise((resolve, reject) => {
       const open = indexedDB.open(DB_NAME);
       open.onerror = () => reject(open.error);
       open.onblocked = () => reject(new Error('Cierra las otras ventanas antes de actualizar los datos.'));
       open.onsuccess = () => {
         const current = open.result;
-        const needsStores = [STORE_DEVICES, STORE_RECORDS, ...CLEANING_STORES].some(name => !current.objectStoreNames.contains(name));
+        const needsStores = names.some(name => !current.objectStoreNames.contains(name));
         if (!needsStores) { dbInstance = current; return resolve(current); }
         const nextVersion = current.version + 1;
         current.close();
         const upgrade = indexedDB.open(DB_NAME, nextVersion);
         upgrade.onupgradeneeded = () => {
-          for (const name of [STORE_DEVICES, STORE_RECORDS, ...CLEANING_STORES]) {
+          for (const name of names) {
             if (!upgrade.result.objectStoreNames.contains(name)) upgrade.result.createObjectStore(name, { keyPath: 'id' });
           }
         };
@@ -211,6 +226,8 @@
   }
 
   function dbAddRecord(item) {
+    const prior=item.supersedesId && recordsById.get(item.supersedesId);
+    item={...item,...storeStamp(),storeSnapshot:prior?.storeSnapshot||shops.profile()};
     return new Promise((resolve, reject) => {
       const tx = dbInstance.transaction(STORE_RECORDS, 'readwrite');
       // add rejects a duplicate ID instead of ever replacing history.
@@ -421,7 +438,7 @@
   }
   function missedSlots(days = 7) {
     // Avoid retrospectively inventing missed controls before first app update.
-    const since = Number(localStorage.getItem('rt_monitoring_since_v2')) || Date.now();
+    const since = shops.selected().since;
     const now = Date.now(), result = [];
     const anchor = new Date(); anchor.setHours(0,0,0,0);
     const firstDay = new Date(anchor);
@@ -469,23 +486,61 @@
   function exportFilter() {
     const from=document.getElementById('exportFromDate').value, to=document.getElementById('exportToDate').value;
     if (from && to && from > to) throw new Error('La fecha inicial es posterior a la final');
-    return {deviceId:document.getElementById('exportDeviceFilter').value, from, to};
+    return {deviceId:view('exportDeviceFilter').value, from, to, storeId:view('outStore').value,
+      photos:view('outPhotos').checked,mode:view('outMode').value};
   }
-  function reportRows(filter = exportFilter()) { return RecordCore.exportRows(recordsCache, devicesCache, filter); }
+  const view=id=>document.getElementById(id);
+  async function reportSource(filter){
+    const same=!filter.storeId||filter.storeId===shops.selected().id;
+    const source=same?{store:shops.selected(),equipos:devicesCache,registros:recordsCache}:await shops.data(filter.storeId);
+    const rows=RecordCore.exportRows(source.registros,source.equipos,filter);
+    if(filter.photos===false)for(const r of rows)r.foto=null;
+    return {rows,devices:source.equipos,store:source.store};
+  }
+  async function exportCleaning(kind){
+    const status=view('shopOutStatus');
+    view('shopExcel').disabled=view('shopPDF').disabled=true;
+    try{
+      const opt=exportFilter();
+      status.textContent='Preparando el informe…';
+      const source=await shops.data(opt.storeId,'cleaning');
+      const m=RTMonthly.model(source,opt);
+      await loadExportTools(kind);
+      const bytes=await RTMonthly[kind](m);
+      const ext=kind==='excel'?'xlsx':'pdf';
+      const type=ext==='pdf'?'application/pdf':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      await saveFile(new Blob([bytes],{type}),'Limpieza_'+m.from+'_a_'+m.to+'_'+Date.now()+'.'+ext,opt.mode);
+      status.textContent=m.months.length+' mes(es) · '+m.rows.length+' controles previstos · '+(opt.mode==='share'?'Elige con quién compartir.':'Elige dónde guardarlo.');
+    }catch(e){status.textContent='No se pudo exportar. '+e.message;showSnackbar(status.textContent);}
+    finally{view('shopExcel').disabled=view('shopPDF').disabled=false;}
+  }
+  function bindOutput(){
+    view('outKind').onchange=()=>{
+      const clean=view('outKind').value==='clean';
+      for(const node of document.querySelectorAll('.reports-pdf-card,.reports-excel-card,.reports-csv-card,.report-note'))node.classList.toggle('hidden',clean);
+      view('exportDeviceFilter').closest('.m3-field').classList.toggle('hidden',clean);
+      view('cleanOutputs').classList.toggle('hidden',!clean);
+    };
+    view('shopExcel').onclick=()=>exportCleaning('excel');
+    view('shopPDF').onclick=()=>exportCleaning('pdf');
+    view('outKind').onchange();
+  }
+
+
   async function exportExcelReport() {
     const button=document.getElementById('btnExportExcel');
     if(button.disabled)return;
     button.disabled=true;
     try {
       const filter=exportFilter();
-      const rows=reportRows(filter);
+      const {rows,devices,store}=await reportSource(filter);
       if(!rows.length&&(!filter.from||!filter.to))return showSnackbar('Sin registros: selecciona Desde / Hasta.');
       const dates=rows.map(r=>r.fecha).filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
       const from=filter.from||dates[0],to=filter.to||dates[dates.length-1];
       await loadExportTools('excel');
-      const bytes=await RTExcel.build(rows,devicesCache,{from,to,deviceId:filter.deviceId,company:displayCompanyName()});
+      const bytes=await RTExcel.build(rows,devices,{from,to,deviceId:filter.deviceId,photos:filter.photos,store,company:RTMonthly.identity(rows[0]?.storeSnapshot||store)});
       const blob=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
-      await saveFile(blob,'Registro_Temperaturas_'+from+'_a_'+to+'.xlsx');
+      await saveFile(blob,'Registro_Temperaturas_'+from+'_a_'+to+'.xlsx',filter.mode);
       showSnackbar('Excel creado: resúmenes mensuales y detalles de las fechas elegidas.');
     }catch(e){showSnackbar('Error Excel: '+e.message);}
     finally{button.disabled=false;}
@@ -511,10 +566,10 @@
   }
   async function exportCSVReport() {
     try {
-      const rows = reportRows();
+      const filter=exportFilter();const {rows}=await reportSource(filter);
       if (!rows.length) return showSnackbar('No hay registros en el periodo seleccionado');
       const blob = new Blob([RecordCore.csv(rows)], {type:'text/csv;charset=utf-8'});
-      await saveFile(blob, `Registro_Temperaturas_${getTodayISO()}.csv`);
+      await saveFile(blob, `Registro_Temperaturas_${getTodayISO()}.csv`,filter.mode);
       showSnackbar('Selecciona dónde guardar el CSV para Excel.');
     } catch(e) { showSnackbar('Error CSV: ' + e.message); }
   }
@@ -528,10 +583,10 @@
     if (quick) quick.disabled = true;
     try {
       const filter = filterOverride || exportFilter();
-      const rows = reportRows(filter);
+      const {rows,devices,store}=await reportSource(filter);
       if (!rows.length) return showSnackbar('No hay controles registrados para el periodo seleccionado.');
-      const selectedDevice = devicesCache.find(d => String(d.id) === String(filter.deviceId));
-      const options = {company:displayCompanyName(), equipoNombre:selectedDevice ? selectedDevice.nombre : 'Todos los equipos'};
+      const selectedDevice = devices.find(d => String(d.id) === String(filter.deviceId));
+      const options = {store,company:store.company, equipoNombre:selectedDevice ? selectedDevice.nombre : 'Todos los equipos'};
       const {parts, name} = RTReports.plan(rows, filter);
       const status = document.getElementById('pdfProgress');
       status.textContent = 'Preparando ' + rows.length + ' controles…';
@@ -548,13 +603,13 @@
         }
         if (archive) yield new Blob(archive.finish());
       }
-      if (window.AndroidBridge) await nativeExport(reports(), name);
+      if (window.AndroidBridge) await nativeExport(reports(), name,filter.mode||'save');
       else {
         const blobs = [];
         for await (const blob of reports()) blobs.push(blob);
         await saveFile(new Blob(blobs, {type:parts.length > 1 ? 'application/zip' : 'application/pdf'}), name);
       }
-      const message = (parts.length > 1 ? parts.length + ' PDF en un ZIP' : 'PDF preparado') + ' · ' + rows.length + ' controles. Selecciona dónde guardar el archivo.';
+      const message = (parts.length > 1 ? parts.length + ' PDF en un ZIP' : 'PDF preparado') + ' · ' + rows.length + ' controles. '+(filter.mode==='share'?'Selecciona cómo compartir.':'Selecciona dónde guardar el archivo.');
       status.textContent = message;
       showSnackbar(message);
     } catch(e) {
@@ -568,14 +623,16 @@
       if (quick) quick.disabled = false;
     }
   }
-  function refreshExportDevices() {
+  async function refreshExportDevices(id=view('outStore').value) {
+    const list=id&&id!==shops.selected().id?await shops.data(id,true):devicesCache;
+    if(id!==view('outStore').value)return;
     const select=document.getElementById('exportDeviceFilter'), old=select.value;
     select.innerHTML='<option value="ALL">Todos los equipos</option>';
-    for(const d of devicesCache) {const o=document.createElement('option');o.value=d.id;o.textContent=d.nombre;select.appendChild(o);}
+    for(const d of list) {const o=document.createElement('option');o.value=d.id;o.textContent=d.nombre;select.appendChild(o);}
     if([...select.options].some(o=>o.value===old)) select.value=old;
   }
-  async function saveFile(blob,name) {
-    if(window.AndroidBridge) await nativeExport(blob,name,'save');
+  async function saveFile(blob,name,mode='save') {
+    if(window.AndroidBridge) await nativeExport(blob,name,mode);
     else {const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),60000);}
   }
   function renderAll() {
@@ -645,6 +702,12 @@
     document.getElementById('kpiCheckedToday').textContent = checkedCount;
     document.getElementById('kpiAlertsToday').textContent = alertsToday;
     document.getElementById('dailyProgressBadge').textContent = `${total ? Math.round((checkedCount / total) * 100) : 0}%`;
+    const slots = new Set(effectiveRecords.filter(r=>RecordCore.isMeasurement(r)&&r.timestamp<=Date.now())
+      .map(r=>r.equipoId+'|'+RecordCore.slotKey(r.timestamp)));
+    const day=getTodayISO();
+    const done=devicesCache.filter(d=>d.activo!==false).reduce((n,d)=>n+['09','21'].filter(h=>slots.has(d.id+'|'+day+'/'+h)).length,0);
+    document.getElementById('temperatureDay').textContent=done+' / '+(total*2);
+    document.getElementById('tempBar').value=total?done/(total*2):0;
     document.getElementById('pendingCountChip').textContent = pendingCount;
     document.getElementById('checkedCountChip').textContent = checkedCount;
   }
@@ -995,7 +1058,7 @@
   async function exportBackupJson() {
     try {
       if (window.RTCleaning) await window.RTCleaning.refresh();
-      const json = JSON.stringify(backupData());
+      const json = JSON.stringify(await shops.backup(backupData()));
       await saveFile(new Blob([json], {type:'application/json'}), `Registro_Temperaturas_Backup_${getTodayISO()}.json`);
       showSnackbar('Copia técnica JSON guardada. No es el informe para entregar.');
     } catch(e) { showSnackbar('Error al guardar JSON: ' + e.message); }
@@ -1006,7 +1069,7 @@
     btn.disabled = true;
     try {
       if (window.RTCleaning) await window.RTCleaning.refresh();
-      const payload = JSON.stringify(backupData());
+      const payload = JSON.stringify(await shops.backup(backupData()));
       const zipBlob = createStoredZip([
         { name: 'backup_datos.json', data: payload },
         { name: 'informe_temperaturas.csv', data: RecordCore.csv(RecordCore.exportRows(recordsCache,devicesCache)) }
@@ -1054,10 +1117,17 @@
       const isJson = /\.json$/i.test(file.name);
       const files = isJson ? null : await extractStoredZip(await file.arrayBuffer());
       let records, devices, restoredCompany, cleaning;
+      const payload=isJson?JSON.parse(await file.text()):files.has('backup_datos.json')?JSON.parse(new TextDecoder().decode(files.get('backup_datos.json'))):null;
+      if(payload?.tiendasBeta && shops){
+        if(!await shops.restore(payload,assertBackupShape))return;
+        scopeStore(); await loadAllData(); await window.RTCleaning.refresh(); renderAll();
+        statusEl.textContent='✅ Importación completada. Tiendas y registros existentes conservados.';
+        return;
+      }
       if (isJson) {
-        ({ds: devices, rs: records, restoredCompany, cleaning} = assertBackupShape(JSON.parse(await file.text())));
+        ({ds: devices, rs: records, restoredCompany, cleaning} = assertBackupShape(payload));
       } else if (files.has('backup_datos.json')) {
-        ({ds: devices, rs: records, restoredCompany, cleaning} = assertBackupShape(JSON.parse(new TextDecoder().decode(files.get('backup_datos.json')))));
+        ({ds: devices, rs: records, restoredCompany, cleaning} = assertBackupShape(payload));
       } else if (files.has('registro.json')) {
         const manifest = JSON.parse(new TextDecoder().decode(files.get('registro.json')));
         ({ds: devices, rs: records, restoredCompany, cleaning} = assertBackupShape(manifest));
@@ -1068,6 +1138,14 @@
           return {...row, foto: await blobAsDataUrl(binary)};
         }));
       } else throw new Error('Falta backup_datos.json o registro.json en la copia ZIP');
+      const target = shops ? {...storeStamp(),storeSnapshot:{...shops.profile(),company:restoredCompany||companyName}} : {};
+      if(shops) {
+        if(companyName)restoredCompany=undefined; // Keep existing company and sibling branches unchanged.
+        devices=devices.map(d=>({...d,storeId:target.storeId}));
+        records=records.map(r=>({...r,...target}));
+        cleaning.plans=cleaning.plans.map(r=>({...r,...target}));
+        cleaning.events=cleaning.events.map(r=>({...r,...target}));
+      }
       const newDevices = new Map(); const newRecords = new Map();
       for (const d of devices) { const n = normalizeDevice(d); if (newDevices.has(n.id)) throw new Error('Equipo duplicado en ZIP'); newDevices.set(n.id, n); }
       for (const r of records) { const n = normalizeRecord(r); if (newRecords.has(n.id)) throw new Error('Registro duplicado en ZIP'); newRecords.set(n.id, n); }
@@ -1084,7 +1162,7 @@
       }
       const companyNotice = (cleaningAdds.length ? `\nSe añadirán ${cleaningAdds.length} elementos de limpieza.` : '') + (restoredCompany === undefined ? '\nSe conservará el nombre de empresa actual.' :
         `\nNombre de la empresa: «${restoredCompany}» (sustituirá al actual).`);
-      if (!confirm(`Se añadirán ${newDs.length} equipos y ${newRs.length} registros NUEVOS. Los datos existentes NO se borrarán ni sobrescribirán.${companyNotice} ¿Continuar?`)) return;
+      if (!confirm(`${shops?'Tienda de destino: '+shops.title(shops.selected())+'\n':''}Se añadirán ${newDs.length} equipos y ${newRs.length} registros NUEVOS. Los datos existentes NO se borrarán ni sobrescribirán.${companyNotice} ¿Continuar?`)) return;
       if (newDs.length || newRs.length || cleaningAdds.length) await new Promise((resolve,reject) => {
         const tx = dbInstance.transaction([STORE_DEVICES,STORE_RECORDS, ...(cleaningAdds.length ? CLEANING_STORES : [])], 'readwrite');
         for (const d of newDs) tx.objectStore(STORE_DEVICES).put(d);
@@ -1095,7 +1173,10 @@
         tx.onabort = () => reject(tx.error || new Error('Restauración interrumpida'));
       });
       if (window.RTCleaning) await window.RTCleaning.refresh();
-      if (restoredCompany !== undefined) saveCompanyName(restoredCompany);
+      if (restoredCompany !== undefined) {
+        if(shops)await shops.rename(restoredCompany);
+        saveCompanyName(restoredCompany);
+      }
       await loadAllData(); renderAll();
       statusEl.textContent = `✅ Importación completada: ${newDs.length} equipos, ${newRs.length} registros nuevos; existentes conservados.`;
       showSnackbar('Copia importada; registros existentes conservados.');
@@ -1104,6 +1185,7 @@
 
   document.addEventListener('DOMContentLoaded', async () => {
     window.RTUpdates.init();
+    bindOutput();
     document.getElementById('btnCancelAction').addEventListener('click', () => document.getElementById('actionModal').classList.add('hidden'));
     let savingAction = false;
     document.getElementById('actionForm').addEventListener('submit', async e => {
@@ -1129,18 +1211,7 @@
       finally { savingAction = false; document.getElementById('btnSaveAction').disabled = false; }
     });
     renderCompanyName();
-    document.getElementById('companySettingsForm').addEventListener('submit', e => {
-      e.preventDefault();
-      try {
-        saveCompanyName(document.getElementById('companyNameInput').value);
-        showSnackbar('Nombre de la empresa guardado en este teléfono.');
-      } catch (error) { showSnackbar('No se pudo guardar: ' + error.message); }
-    });
-    try {
-      const saved = localStorage.getItem(COMPANY_KEY);
-      if (saved) companyName = validateCompanyName(saved);
-      renderCompanyName();
-    } catch (error) { showSnackbar('No se pudo leer el nombre de empresa: ' + error.message); }
+    for(const b of document.querySelectorAll('[data-home]')) b.onclick=()=>switchView('view-'+b.dataset.home);
     document.querySelectorAll('.nav-item').forEach(button => {
       button.addEventListener('click', () => {
         if (button.dataset.target === 'view-cleaning') window.RTCleaning.open();
@@ -1273,6 +1344,7 @@
         return showSnackbar('Indica nombre y límites válidos: mínima menor o igual que máxima.');
       try {
         await dbPut(STORE_DEVICES, {
+          storeId:shops.selected().id,
           ...(devicesCache.find(d => d.id === document.getElementById('deviceIdInput').value) || {}),
           id: document.getElementById('deviceIdInput').value || ('eq-' + Date.now()),
           nombre: name,
@@ -1298,13 +1370,17 @@
 
     try {
       await initDatabase();
-      await migrateLegacyData();
+      await shops.init({db:()=>dbInstance,ensure:ensureStores,notify:showSnackbar,validName:validateCompanyName,
+        company:name=>{companyName=name;renderCompanyName();},changed:()=>{renderAll();window.RTCleaning.settingsChanged();},updateDevices:refreshExportDevices});
+      scopeStore();
+      if(shops.selected().primary)await migrateLegacyData();
       await loadAllData();
       if(!localStorage.getItem('rt_monitoring_since_v2')) localStorage.setItem('rt_monitoring_since_v2',String(Date.now()));
       resetEntryMode();
       if (window.RTCleaning) {
         try {
-          window.RTCleaning.attach({db:dbInstance, showSnackbar, saveFile, getCompany:displayCompanyName, switchView, loadExportTools});
+          await window.RTCleaning.attach({get db(){return dbInstance;},get stores(){return [...CLEANING_STORES,reviewStore];},
+            showSnackbar, saveFile, getCompany:displayCompanyName, switchView, loadExportTools,compressImageFile,stamp:storeStamp,refreshHome:renderHomeView});
           document.getElementById('navCleaning').disabled = false;
         }
         catch (error) { showSnackbar('No se pudo iniciar Limpieza: ' + error.message); }

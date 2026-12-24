@@ -16,9 +16,9 @@ spec.loader.exec_module(beta)
 class BetaPublishingTest(unittest.TestCase):
     def test_prerelease_keeps_stable_and_verifies_actual_download(self):
         with tempfile.TemporaryDirectory() as directory:
-            version = '1.7.0-beta.1'
+            version = '1.8.0-beta-tiendas.1'
             tag = 'v' + version
-            name = 'Registro_Temperaturas_' + tag + '_Firmado.apk'
+            name = 'Temperaturas_BETA_' + tag + '.apk'
             apk = Path(directory, name)
             apk.write_bytes(b'signed-apk-fixture')
             digest = beta.sha(apk)
@@ -54,7 +54,7 @@ class BetaPublishingTest(unittest.TestCase):
                 if request_url == url: return io.BytesIO(apk.read_bytes())
                 return io.BytesIO(json.dumps(release).encode())
             env = {'APP_VERSION':version, 'APP_VERSION_CODE':'12', 'GITHUB_SHA':'a'*40,
-                   'GITHUB_REPOSITORY':beta.REPO, 'GITHUB_REF':'refs/heads/feature/registro-limpieza-local',
+                   'GITHUB_REPOSITORY':beta.REPO, 'GITHUB_REF':'refs/heads/beta/tiendas-limpieza',
                    'RUNNER_TEMP':directory, 'GITHUB_RUN_ID':'123', 'GITHUB_STEP_SUMMARY':directory+'/summary'}
             with patch.dict(os.environ, env), patch.object(beta, 'gh', side_effect=gh), patch.object(beta.urllib.request, 'urlopen', side_effect=public_fetch):
                 beta.main()
@@ -65,8 +65,8 @@ class BetaPublishingTest(unittest.TestCase):
             self.assertIn(url, Path(directory,'summary').read_text())
 
     def test_ref_and_version_guard_reject_before_any_remote_write(self):
-        for ref, version in [('refs/heads/main','1.7.0-beta.1'),
-                             ('refs/heads/feature/registro-limpieza-local','1.7.0')]:
+        for ref, version in [('refs/heads/main','1.8.0-beta-tiendas.1'),
+                             ('refs/heads/beta/tiendas-limpieza','1.7.0')]:
             env = {'APP_VERSION':version,'APP_VERSION_CODE':'12','GITHUB_SHA':'a'*40,
                    'GITHUB_REPOSITORY':beta.REPO,'GITHUB_REF':ref}
             with patch.dict(os.environ,env),patch.object(beta,'gh') as gh:

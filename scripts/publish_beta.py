@@ -21,11 +21,11 @@ def main():
     code = os.environ['APP_VERSION_CODE']
     source = os.environ['GITHUB_SHA']
     assert os.environ['GITHUB_REPOSITORY'] == REPO
-    assert os.environ['GITHUB_REF'] == 'refs/heads/feature/registro-limpieza-local'
-    assert re.fullmatch(r'\d+\.\d+\.\d+-beta\.[1-9]\d*', version)
+    assert os.environ['GITHUB_REF'] == 'refs/heads/beta/tiendas-limpieza'
+    assert re.fullmatch(r'\d+\.\d+\.\d+-beta-tiendas\.[1-9]\d*', version)
     assert re.fullmatch(r'\d+', code) and re.fullmatch(r'[0-9a-f]{40}', source)
     tag = 'v' + version
-    name = 'Registro_Temperaturas_' + tag + '_Firmado.apk'
+    name = 'Temperaturas_BETA_' + tag + '.apk'
     apk = Path(os.environ['RUNNER_TEMP']) / name
     assert apk.is_file() and apk.stat().st_size > 0
     expected = sha(apk)
@@ -46,29 +46,27 @@ def main():
         refs = json.loads(gh('api', f'repos/{REPO}/git/matching-refs/tags/{tag}'))
         exact = [r for r in refs if r['ref'] == 'refs/tags/' + tag]
         assert not exact or (len(exact) == 1 and exact[0]['object']['type'] == 'commit' and exact[0]['object']['sha'] == source)
-        notes = f"""# Registro de Temperaturas {tag} — Beta de rendimiento
+        notes = f"""# Temperaturas BETA {tag} · Tiendas
 
-Esta es una versión de prueba, no sustituye al Release estable.
+Aplicación de prueba independiente para Android 10 o posterior. Se instala junto a la aplicación oficial y conserva los datos en su propio espacio. No desinstales la aplicación oficial.
 
-- Inicio más ágil: el historial se prepara al abrirlo y las bibliotecas de Excel y PDF se cargan al exportar.
-- Historiales de temperatura y limpieza en páginas de hasta 50 registros. Las fotos del historial de temperatura se cargan al acercarse a la pantalla.
-- Al guardar una temperatura, la aplicación actualiza la lista sin releer todas las mediciones y sus fotos.
-- Los informes siguen abarcando todo el intervalo seleccionado. Las copias ZIP conservan los registros, fotos y planes de limpieza.
-- Ajustes permite buscar actualizaciones oficiales o Beta. El canal seleccionado se recuerda y la descarga se abre en el navegador.
-- Versión {version}, versionCode {code}; Android 10 o posterior.
-- Paquete: `com.shanfoodsgroup.temperaturas`; misma firma permanente que v1.6.1.
-- Certificado SHA-256: `CA948872880E588B54F63077AC25BDDCC13CE8C5126CBC38AF27DC26B30129CA`.
-- Commit: `{source}`.
-- [Compilación y pruebas](https://github.com/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}).
+- Descarga el APK de esta versión. Identificador com.shanfoodsgroup.temperaturas.beta, código {code}.
+- En la aplicación oficial guarda una copia ZIP. En BETA elige la tienda de destino y usa Ajustes → Restaurar copia ZIP / JSON.
+- Configura las empresas, las tiendas y el personal en Ajustes. En Limpieza → Plan puedes activar 31 tareas editables. Comprueba los productos, los turnos y las fechas con el plan vigente de tu tienda.
+- Los controles se guardan al marcar la tarea. Admite fotos, incidencias, acciones correctivas y verificación diaria. Los avisos de limpieza son opcionales por tienda activa.
+- Exportar permite seleccionar tienda, fechas, tipo de informe, fotos y destino. Las copias completas de BETA incluyen todas las tiendas.
+- Buscar actualizaciones solo consulta el canal de esta BETA. No hay sincronización entre instalaciones ni subida de registros.
+- Firma SHA-256 CA948872880E588B54F63077AC25BDDCC13CE8C5126CBC38AF27DC26B30129CA.
+- Commit {source} · [Compilación y pruebas](https://github.com/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}).
 
-Instala el APK firmado como actualización, sin desinstalar la aplicación, para conservar los datos. Guarda antes una copia ZIP. La Beta se ha comprobado con pruebas automáticas de temperatura, limpieza, Excel, PDF y ZIP; todavía requiere validación física de cámara, avisos e instalación en un teléfono de ensayo.
+La cámara, las notificaciones y el envío a otras aplicaciones requieren una prueba en el teléfono de destino.
 """
         notes_file = apk.parent / 'release-notes.md'
         notes_file.write_text(notes, encoding='utf-8')
         sums = apk.parent / 'SHA256SUMS'
         sums.write_text(f'{expected}  {name}\n', encoding='utf-8')
         gh('release', 'create', tag, str(apk), str(sums), '--repo', REPO, '--target', source,
-           '--title', 'Registro de Temperaturas ' + tag, '--notes-file', str(notes_file), '--prerelease', '--latest=false', '--draft')
+           '--title', 'Temperaturas BETA · Tiendas ' + tag, '--notes-file', str(notes_file), '--prerelease', '--latest=false', '--draft')
         # Drafts are visible to the authenticated runner via the list endpoint.
         releases = [r for page in json.loads(gh('api', '--paginate', '--slurp', f'repos/{REPO}/releases?per_page=100')) for r in page]
         release, = [r for r in releases if r['tag_name'] == tag]

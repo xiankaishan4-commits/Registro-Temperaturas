@@ -47,7 +47,7 @@ const jsonFile = data => ({name:'backup.json',size:100,text:async()=>JSON.string
   assert.equal(a.api.displayCompanyName(),'Mi empresa');
   a.api.saveCompanyName('  Alimentos García & Hijos 食品  ');
   assert.equal(a.node('companyNameDisplay').textContent,'Alimentos García & Hijos 食品');
-  assert.equal(a.ctx.document.title,'Alimentos García & Hijos 食品 — Registro de Temperaturas');
+  assert.equal(a.ctx.document.title,'Alimentos García & Hijos 食品 — Temperaturas BETA');
   const restarted=app(a.storage); restarted.api.reload();
   assert.equal(restarted.api.displayCompanyName(),a.api.displayCompanyName());
   a.api.saveCompanyName('<img src=x onerror=alert(1)>');

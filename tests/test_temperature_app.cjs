@@ -205,87 +205,55 @@ async function exportZip(page) {
       const saved=(await readDB(page)).records.find(r=>r.temperatura===Number(temp) && r.equipoId===aht);
       assert(saved && saved.fueraDeRango===alert && saved.observaciones==='');
     }
-    // Latest stable release, numeric version ordering, same/older release, missing APK,
-    // offline, HTTP/rate-limit errors, malformed payload, retry and native callback.
+    // Only the standalone applicationId may be offered, even alongside higher stable and legacy beta versions.
     await nav(page,'devices');
     assert.equal(await page.locator('#appVersion').textContent(),'Versión '+version);
     assert.equal(await page.locator('#view-devices > div').last().getAttribute('id'),'appUpdateSettings');
-    const endpoint='https://api.github.com/repos/xiankaishan4-commits/Registro-Temperaturas/releases/latest';
+    const endpoint='https://api.github.com/repos/xiankaishan4-commits/Registro-Temperaturas/releases?per_page=30&page=1';
     const repo='https://github.com/xiankaishan4-commits/Registro-Temperaturas';
-    let response={draft:false,prerelease:false,tag_name:'v1.10.0',html_url:repo+'/releases/tag/v1.10.0',assets:[{state:'uploaded',size:50,browser_download_url:repo+'/releases/download/v1.10.0/app.apk'}]};
-    let code=200;
-    await page.route(endpoint,route=>route.fulfill({status:code,contentType:'application/json',body:JSON.stringify(response)}));
-    const betaInstalled=version.includes('-');
-    const noUpdateText=betaInstalled?'No hay una actualización oficial':'Ya tienes';
-    const noUpdateRelease=betaInstalled?'1.6.1':version;
+    const betaRelease=tag=>({draft:false,prerelease:true,tag_name:tag,html_url:repo+'/releases/tag/'+tag,
+      assets:[{state:'uploaded',size:50,browser_download_url:repo+'/releases/download/'+tag+'/Temperaturas_BETA_'+tag+'.apk'}]});
+    const upcoming=betaRelease('v9.8.0-beta-tiendas.10');
+    const wrong=[{...betaRelease('v99.0.0'),prerelease:false},betaRelease('v99.0.0-beta.1'),{...upcoming,draft:true},{...upcoming,assets:[]}];
+    let response=[...wrong,upcoming],code=200;
+    await page.route(url=>url.href===endpoint,route=>route.fulfill({status:code,json:response}));
     const updatesBefore=await readDB(page);
     async function checkUpdate(text) {
       await page.locator('#btnCheckUpdates').click();
       await waitFor(page,text=>document.querySelector('#updateStatus').textContent.includes(text),text);
       assert.equal(await page.locator('#btnCheckUpdates').isEnabled(),true);
     }
-    await checkUpdate('Nueva versión'); assert.equal(await page.locator('#updateLinks a').count(),2);
-    assert.equal(await page.locator('#updateLinks a').last().getAttribute('href'),response.assets[0].browser_download_url);
-    response={...response,tag_name:'v'+version.split('-')[0]}; await checkUpdate(betaInstalled?'Nueva versión':noUpdateText); assert.equal(await page.locator('#updateLinks a').count(),betaInstalled?2:0);
-    response={...response,tag_name:'v1.5.9'}; await checkUpdate(noUpdateText);
-    response={...response,tag_name:'v2.0.0',assets:[]}; await checkUpdate('todavía no está disponible');
-    code=403; await checkUpdate('HTTP 403'); assert.equal(await page.locator('#updateLinks a').count(),0);
-    code=200; response={}; await checkUpdate('no válida');
-    await context.setOffline(true); await checkUpdate('Sin conexión'); await context.setOffline(false);
-    await page.evaluate(()=>{window.UpdateBridge.check=id=>setTimeout(()=>window.RTUpdates.receive(id,{error:'Fallo nativo de red'}),20);});
+    assert.equal(await page.locator('#updateChannel').inputValue(),'beta');
+    assert.equal(await page.locator('#updateChannel option').count(),1);
+    await checkUpdate('Nueva versión Beta disponible: '+upcoming.tag_name);
+    assert.equal(await page.locator('#updateLinks a').last().getAttribute('href'),upcoming.assets[0].browser_download_url);
+    response=[...wrong,betaRelease('v'+version)];await checkUpdate('No hay una actualización Beta más reciente');
+    assert.equal(await page.locator('#updateLinks a').count(),0);
+    response=wrong;await checkUpdate('No hay versiones Beta publicadas');
+    code=403;await checkUpdate('HTTP 403');
+    code=200;response={};await checkUpdate('no válida');
+    await context.setOffline(true);await checkUpdate('Sin conexión');await context.setOffline(false);
+    await page.evaluate(()=>{window.UpdateBridge.check=id=>window.RTUpdates.receive(id,{error:'Fallo nativo de red'});});
     await checkUpdate('Fallo nativo');
-    await page.evaluate(version=>{window.UpdateBridge.check=id=>window.RTUpdates.receive(id,{draft:false,prerelease:false,tag_name:'v'+version,html_url:'https://github.com/xiankaishan4-commits/Registro-Temperaturas/releases/tag/v'+version});},noUpdateRelease);
-    await checkUpdate(noUpdateText);
     await page.evaluate(()=>{
       window.originalTimeout=window.setTimeout;
       window.setTimeout=(fn,ms,...args)=>window.originalTimeout(fn,ms===25000?20:ms,...args);
       window.UpdateBridge.check=()=>{};
     });
     await checkUpdate('Tiempo de espera agotado');
-    await page.evaluate(version=>{
+    await page.evaluate(pages=>{
       window.setTimeout=window.originalTimeout;
-      window.UpdateBridge.check=id=>{
-        window.RTUpdates.receive(id-1,{error:'Respuesta antigua que debe ignorarse'});
-        window.RTUpdates.receive(id,{draft:false,prerelease:false,tag_name:'v'+version,html_url:'https://github.com/xiankaishan4-commits/Registro-Temperaturas/releases/tag/v'+version});
+      window.requestedBetaPages=[];
+      window.UpdateBridge.check=(id,beta,n)=>{
+        window.requestedBetaPages.push([beta,n]);
+        window.RTUpdates.receive(id-1,{error:'Respuesta antigua'});
+        window.RTUpdates.receive(id,{releases:pages[n-1]});
       };
-    },noUpdateRelease);
-    await checkUpdate(noUpdateText);
-    // Beta uses the Releases list, including subsequent pages, and compares version numbers.
-    const channel = page.locator('#updateChannel');
-    const betaRelease = tag => ({
-      draft:false, prerelease:true, tag_name:tag, html_url:repo+'/releases/tag/'+tag,
-      assets:[{state:'uploaded',size:50,browser_download_url:repo+'/releases/download/'+tag+'/app.apk'}]
-    });
-    const newerBeta = betaRelease('v1.8.0-beta.10');
-    const pages = [
-      [...Array(29).fill({...newerBeta,prerelease:false}), betaRelease('v1.8.0-beta.9')],
-      [{...newerBeta,draft:true}, betaRelease('v2.0.0-rc.1'), newerBeta]
-    ];
-    await page.evaluate(pages => {
-      window.requestedBetaPages = [];
-      window.UpdateBridge.check = (id, beta, page) => {
-        window.requestedBetaPages.push([beta, page]);
-        window.RTUpdates.receive(id, {releases:pages[page-1]});
-      };
-    }, pages);
-    assert.equal(await channel.inputValue(),'stable');
-    await channel.selectOption('beta');
-    await checkUpdate('Nueva versión Beta disponible: v1.8.0-beta.10');
-    assert.deepEqual(await page.evaluate(()=>window.requestedBetaPages), [[true,1],[true,2]]);
-    assert.equal(await page.locator('#updateLinks a').last().getAttribute('href'),newerBeta.assets[0].browser_download_url);
-    await page.reload();
-    await nav(page,'devices');
-    assert.equal(await channel.inputValue(),'beta');
-    const betaEndpoint = endpoint.replace('/latest','?per_page=30&page=1');
-    let betaResponse = [betaRelease('v1.7.0-beta.2')];
-    await page.route(url=>url.href===betaEndpoint, route=>route.fulfill({json:betaResponse}));
-    await checkUpdate('No hay una actualización Beta más reciente');
-    assert.equal(await page.locator('#updateLinks a').count(),0);
-    betaResponse = [];
-    await checkUpdate('No hay versiones Beta publicadas');
-    await channel.selectOption('stable');
-    assert.equal(await page.locator('#updateStatus').textContent(),'');
+    },[[...Array(29).fill(wrong[0]),betaRelease('v9.8.0-beta-tiendas.9')],[...wrong,upcoming]]);
+    await checkUpdate('Nueva versión Beta disponible: '+upcoming.tag_name);
+    assert.deepEqual(await page.evaluate(()=>window.requestedBetaPages),[[true,1],[true,2]]);
     assert.deepEqual(await readDB(page),updatesBefore);
+
     if(process.env.RT_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.RT_SCREENSHOT_DIR,'settings-version.png'),fullPage:true});
     // Real ZIP download, clean-profile restore, same-ID deduplication, photos, metadata.
     await nav(page,'devices'); await page.locator('#companyNameInput').fill('Empresa nueva 食品'); await page.locator('#companySettingsForm button').click();

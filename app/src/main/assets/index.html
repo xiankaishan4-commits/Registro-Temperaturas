@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#005AC1" />
-  <title>Registro de Temperaturas</title>
+  <title>Temperaturas BETA</title>
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -15,7 +15,7 @@
       <div class="brand-icon" aria-hidden="true">❄️</div>
       <div class="brand-text">
         <span id="companyNameDisplay" class="brand-subtitle">Mi empresa</span>
-        <h1 class="brand-title">Control de Temperaturas</h1>
+        <h1 class="brand-title">Temperaturas · BETA</h1>
       </div>
     </div>
     <div class="top-bar-actions">
@@ -26,6 +26,17 @@
   <main class="m3-main-container">
     <!-- VISTA 1: INICIO (HOY) -->
     <section id="view-home" class="view-section active">
+      <div class="m3-card beta-start">
+        <div class="shopbar"><strong id="homeShop">Mi tienda</strong><button type="button" class="link-btn" data-home="devices">⚙️ Configuración</button></div>
+        <div class="home-actions">
+          <button type="button" data-home="record"><span>🌡️ Temperaturas</span><strong id="temperatureDay">0 / 0</strong><progress id="tempBar" max="1" value="0"></progress></button>
+          <button type="button" id="btnOpenCleaning"><span>🧹 Limpieza</span><strong id="cleaningDay">0 / 0</strong><progress id="cleanBar" max="1" value="0"></progress></button>
+          <button type="button" data-home="history">📋 Historial</button>
+          <button type="button" data-home="reports">📤 Exportar</button>
+        </div>
+        <p class="card-helper" id="betaDayHelp">Hoy · Temperaturas por turno y tareas de limpieza</p>
+        <button id="openLate" class="link-btn hidden" type="button"></button>
+      </div>
       <div class="m3-card summary-hero-card">
         <div class="summary-header">
           <div>
@@ -86,7 +97,6 @@
         </div>
         <div id="checkedDevicesList" class="device-cards-grid"></div>
       </div>
-      <div class="m3-card"><h2 class="card-title">Registro de Limpieza</h2><p class="card-helper">Controles diarios, tareas periódicas e historial de limpieza.</p><button id="btnOpenCleaning" class="m3-btn m3-btn-primary">Abrir Registro de Limpieza</button></div>
     </section>
     <section id="view-cleaning" class="view-section"><div id="cleaningRoot"></div></section>
 
@@ -189,7 +199,7 @@
           <div class="m3-field-row">
             <div class="m3-field">
               <label for="recordEmployeeInput" class="m3-label">Operario / Responsable *</label>
-              <input type="text" id="recordEmployeeInput" class="m3-input" placeholder="Nombre o iniciales" required />
+              <input type="text" id="recordEmployeeInput" list="staffNames" class="m3-input" placeholder="Nombre o iniciales" required />
             </div>
             <div class="m3-field">
               <label for="recordNotesInput" id="recordNotesLabel" class="m3-label">Observaciones / Acción correctiva</label>
@@ -206,6 +216,7 @@
 
     <!-- VISTA 3: HISTORIAL -->
     <section id="view-history" class="view-section">
+      <button class="m3-btn m3-btn-tonal" id="openCleanHistory" type="button">🧹 Historial de limpieza</button>
       <div class="m3-card filter-card">
         <h2 class="card-title">Consulta de Historial</h2>
         <div class="filter-grid">
@@ -241,15 +252,29 @@
     <!-- VISTA 4: EQUIPOS Y COPIA ZIP -->
     <section id="view-devices" class="view-section">
       <div class="m3-card">
-        <h2 class="card-title">Empresa</h2>
-        <p id="companyNameHelp" class="card-helper">Se guarda en este teléfono y se incluye en las copias ZIP / JSON. Puedes cambiarlo cuando quieras.</p>
-        <form id="companySettingsForm">
-          <div class="m3-field">
-            <label for="companyNameInput" class="m3-label">Nombre de la empresa</label>
-            <input type="text" id="companyNameInput" class="m3-input" placeholder="Escribe el nombre de tu empresa" maxlength="120" required aria-describedby="companyNameHelp" />
-          </div>
-          <button type="submit" class="m3-btn m3-btn-primary">Guardar nombre</button>
+        <h2 class="card-title">Empresa y tienda</h2>
+        <p id="companyNameHelp" class="card-helper">La tienda activa en este teléfono se recuerda al volver a abrir la aplicación.</p>
+        <div class="beta-form">
+          <label>Empresa<select class="m3-select" id="activeCompany"></select></label>
+          <label>Tienda<select class="m3-select" id="activeStore"></select></label>
+          <button type="button" class="m3-btn m3-btn-tonal" id="useStore">Usar como predeterminada</button>
+        </div>
+        <hr>
+        <form id="companySettingsForm" class="beta-form">
+          <label>Gestión<select class="m3-select" id="storeMode"><option value="edit">Editar tienda activa</option><option value="branch">Nueva tienda de la empresa activa</option><option value="new">Nueva empresa y tienda</option></select></label>
+          <label>Razón social<input type="text" id="companyNameInput" class="m3-input" maxlength="120" required /></label>
+          <label>CIF<input class="m3-input" id="shop_cif" maxlength="30"></label>
+          <label>Nombre comercial<input class="m3-input" id="shop_name" maxlength="100"></label>
+          <label>Código de tienda<input class="m3-input" id="shop_code" maxlength="40"></label>
+          <label>Dirección<input class="m3-input" id="shop_address" maxlength="160"></label>
+          <label>Responsable<input class="m3-input" id="shop_manager" maxlength="100"></label>
+          <label>Personal de esta tienda · un nombre por línea<textarea class="m3-input" id="shop_people" rows="3"></textarea></label>
+          <label><input id="shop_notify" type="checkbox"> Recordar limpiezas pendientes de la tienda activa</label>
+          <label>Repetir cada (minutos)<input class="m3-input" type="number" min="5" max="720" required id="shop_repeat" value="30"></label>
+          <p class="card-helper">Configura la hora en cada tarea. Los avisos requieren permiso de Android y pueden demorarse con el ahorro de batería.</p>
+          <button id="storeSubmit" type="submit" class="m3-btn m3-btn-primary">Guardar cambios</button>
         </form>
+        <datalist id="staffNames"></datalist>
       </div>
       <div class="m3-card">
         <div class="card-header-flex">
@@ -286,8 +311,8 @@
         <div class="m3-field">
           <label for="updateChannel">Canal de actualización</label>
           <select id="updateChannel" class="m3-select">
-            <option value="stable">Versión oficial</option>
-            <option value="beta">Beta (versión de prueba)</option>
+
+            <option value="beta">BETA · Tiendas independiente</option>
           </select>
         </div>
         <button type="button" id="btnCheckUpdates" class="m3-btn m3-btn-tonal">Buscar actualizaciones</button>
@@ -299,7 +324,14 @@
     <!-- VISTA 5: INFORMES PARA PERSONAL E INSPECCIONES -->
     <section id="view-reports" class="view-section">
       <div class="m3-card reports-intro-card">
-        <h2 class="card-title">📄 Informes de temperatura</h2>
+        <h2 class="card-title">📤 Exportar</h2>
+        <div class="beta-form">
+          <label>Empresa<select id="outCompany" class="m3-select"></select></label>
+          <label>Tienda<select id="outStore" class="m3-select"></select></label>
+          <label>Informe<select id="outKind" class="m3-select"><option value="temp">Temperaturas</option><option value="clean">Limpieza</option></select></label>
+          <label><input id="outPhotos" type="checkbox" checked> Incluir fotografías</label>
+          <label>Destino<select id="outMode" class="m3-select"><option value="save">Guardar archivo</option><option value="share">Compartir · WhatsApp, correo…</option></select></label>
+        </div>
         <p class="card-helper">Para responsables e inspecciones sanitarias. No contiene datos técnicos de copia de seguridad.</p>
         <div class="m3-field"><label for="exportDeviceFilter" class="m3-label">Equipo</label><select class="m3-select" id="exportDeviceFilter"><option value="ALL">Todos los equipos</option></select></div>
         <div class="m3-field-row"><div class="m3-field"><label for="exportFromDate" class="m3-label">Desde</label><input type="date" id="exportFromDate" class="m3-input" /></div>
@@ -313,10 +345,17 @@
         </div>
         <p class="card-helper">Desde / Hasta se aplica a PDF, Excel y CSV. Elige cualquier fecha o un intervalo de varios meses.</p>
       </div>
+      <div class="m3-card hidden" id="cleanOutputs">
+        <h2 class="card-title">Registro de limpieza de la tienda</h2>
+        <p class="card-helper">Calendario mensual, tareas, incidencias, acciones correctivas y verificación diaria.</p>
+        <button type="button" id="shopPDF" class="m3-btn m3-btn-primary report-main-btn">Exportar PDF · A4 horizontal</button>
+        <button type="button" id="shopExcel" class="m3-btn m3-btn-tonal report-main-btn">Exportar Excel · .xlsx</button>
+        <p class="card-helper" id="shopOutStatus" role="status"></p>
+      </div>
       <div class="m3-card reports-pdf-card">
         <h2 class="card-title">📄 Exportar informe PDF</h2>
         <p class="card-helper">Una semana completa cabe en un PDF con fotos, incluso con más de 180 controles. Si el informe es grande, se guarda un ZIP con varios PDF de al menos 7 días cada uno.</p>
-        <button type="button" id="btnExportPDF" class="m3-btn m3-btn-primary report-main-btn">Exportar informe PDF con fotografías</button>
+        <button type="button" id="btnExportPDF" class="m3-btn m3-btn-primary report-main-btn">Exportar informe PDF</button>
         <p id="pdfProgress" class="card-helper" role="status" aria-live="polite"></p>
       </div>
       <div class="m3-card reports-excel-card">
@@ -444,6 +483,9 @@
   <script src="updates.js"></script>
   <script src="cleaning-core.js"></script>
   <script src="cleaning-export.js"></script>
+  <script src="stores.js"></script>
+  <script src="plan.js"></script>
+  <script src="monthly.js"></script>
   <script src="cleaning.js"></script>
   <script src="app.js"></script>
 </body>

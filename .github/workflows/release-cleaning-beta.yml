@@ -1,17 +1,17 @@
-name: Publicar Beta de limpieza con firma permanente
+name: Temperaturas BETA · Tiendas · Android
 
 on:
   workflow_dispatch:
   push:
-    branches: [feature/registro-limpieza-local]
+    branches: [beta/tiendas-limpieza]
 
 concurrency:
-  group: android-release-cleaning-beta
+  group: android-tiendas-independent
   cancel-in-progress: true
 
 jobs:
   build:
-    if: github.repository == 'xiankaishan4-commits/Registro-Temperaturas' && github.ref == 'refs/heads/feature/registro-limpieza-local'
+    if: github.repository == 'xiankaishan4-commits/Registro-Temperaturas' && github.ref == 'refs/heads/beta/tiendas-limpieza'
     timeout-minutes: 25
     runs-on: ubuntu-24.04
     permissions:
@@ -26,7 +26,7 @@ jobs:
           python3 - <<'PY'
           import os, pathlib, re
           gradle = pathlib.Path('app/build.gradle').read_text()
-          version = re.search(r"versionName '(\d+\.\d+\.\d+-beta\.[1-9]\d*)'", gradle).group(1)
+          version = re.search(r"versionName '(\d+\.\d+\.\d+-beta-tiendas\.[1-9]\d*)'", gradle).group(1)
           code = re.search(r'versionCode (\d+)', gradle).group(1)
           with open(os.environ['GITHUB_ENV'], 'a') as env:
               env.write(f'APP_VERSION={version}\nAPP_VERSION_CODE={code}\n')
@@ -74,6 +74,9 @@ jobs:
           node --check app/src/main/assets/excel-core.js
           node --check app/src/main/assets/cleaning-core.js
           node --check app/src/main/assets/cleaning.js
+          node --check app/src/main/assets/stores.js
+          node --check app/src/main/assets/monthly.js
+          node --check app/src/main/assets/plan.js
           node --check app/src/main/assets/cleaning-export.js
 
       - name: Verificar bibliotecas y fuente offline de limpieza
@@ -94,6 +97,7 @@ jobs:
           node tests/test_excel_core.cjs
           node tests/test_cleaning_core.cjs
           node tests/test_cleaning_exports.cjs
+          node tests/test_stores.cjs
 
       - name: Validar estructura y compatibilidad
         run: python3 -m unittest discover -s tests -v
@@ -106,6 +110,7 @@ jobs:
           "$RUNNER_TEMP/rt-browser/node_modules/.bin/playwright" install --with-deps chromium
           NODE_PATH="$RUNNER_TEMP/rt-browser/node_modules" node tests/test_temperature_app.cjs
           NODE_PATH="$RUNNER_TEMP/rt-browser/node_modules" node tests/test_cleaning_app.cjs
+          NODE_PATH="$RUNNER_TEMP/rt-browser/node_modules" node tests/test_stores_app.cjs
 
       # All secret values are available only within the runner, never committed.
       - name: Validar GitHub Secrets de firma
@@ -164,18 +169,18 @@ jobs:
           import os, pathlib, re
           line = pathlib.Path(os.environ['RUNNER_TEMP'], 'apk-badging.txt').read_text().splitlines()[0]
           attrs = dict(re.findall(r"(\w+)='([^']*)'", line))
-          assert attrs['name'] == 'com.shanfoodsgroup.temperaturas'
+          assert attrs['name'] == 'com.shanfoodsgroup.temperaturas.beta'
           assert attrs['versionName'] == os.environ['APP_VERSION']
           assert attrs['versionCode'] == os.environ['APP_VERSION_CODE']
           print('Verified APK metadata:', line)
           PY
-          cp "$APK" "$RUNNER_TEMP/Registro_Temperaturas_v${APP_VERSION}_Firmado.apk"
+          cp "$APK" "$RUNNER_TEMP/Temperaturas_BETA_v${APP_VERSION}.apk"
 
       - name: Publicar solo APK firmado
         uses: actions/upload-artifact@v4
         with:
-          name: Registro_Temperaturas_APK_Firmado_v${{ env.APP_VERSION }}
-          path: ${{ runner.temp }}/Registro_Temperaturas_v${{ env.APP_VERSION }}_Firmado.apk
+          name: Temperaturas_BETA_v${{ env.APP_VERSION }}
+          path: ${{ runner.temp }}/Temperaturas_BETA_v${{ env.APP_VERSION }}.apk
           if-no-files-found: error
           retention-days: 30
 

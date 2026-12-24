@@ -37,10 +37,11 @@
     if (!release || release.draft !== false || release.prerelease !== beta ||
         !trustedLink(release.html_url, 'tag')) throw Error('Respuesta de GitHub no válida');
     const prerelease = versionParts(release.tag_name).pre;
-    if (beta ? prerelease[0] !== 'beta' : prerelease.length !== 0) throw Error('Respuesta de GitHub no válida');
+    if (beta ? prerelease[0] !== 'beta-tiendas' : prerelease.length !== 0) throw Error('Respuesta de GitHub no válida');
     const newer = compare(release.tag_name, current) > 0;
     const apk = (Array.isArray(release.assets) ? release.assets : []).find(a =>
-      a && a.state === 'uploaded' && a.size > 0 && trustedLink(a.browser_download_url, 'download'));
+      a && a.state === 'uploaded' && a.size > 0 && trustedLink(a.browser_download_url, 'download') &&
+      (!beta || a.browser_download_url === REPO+'/releases/download/'+release.tag_name+'/Temperaturas_BETA_'+release.tag_name+'.apk'));
     return {newer, version:release.tag_name, release:release.html_url, apk:apk ? apk.browser_download_url : null};
   }
   let current = null, pending = null, requestId = 0;
@@ -74,7 +75,8 @@
       for (const release of releases) {
         let info;
         try { info = releaseInfo(release, current, true); }
-        catch (_) { continue; } // Ignore stable, draft, non-Beta and invalid releases.
+        catch (_) { continue; } // Skip other app IDs and invalid releases.
+        if(!info.apk)continue;
         if (!latest || compare(info.version, latest.version) > 0) latest = info;
       }
       if (releases.length < PAGE_SIZE) return latest;
@@ -98,7 +100,7 @@
     const channel = document.getElementById('updateChannel');
     const status = document.getElementById('updateStatus');
     const links = document.getElementById('updateLinks');
-    try { if (root.localStorage.getItem(CHANNEL_KEY) === 'beta') channel.value = 'beta'; }
+    try { channel.value = 'beta'; }
     catch (_) { /* The selector still works without storage. */ }
     channel.addEventListener('change', () => {
       try { root.localStorage.setItem(CHANNEL_KEY, channel.value); }
@@ -108,7 +110,7 @@
     });
     btn.addEventListener('click', async () => {
       btn.disabled = channel.disabled = true;
-      const beta = channel.value === 'beta';
+      const beta = true;
       links.replaceChildren();
       status.textContent = 'Buscando actualizaciones…';
       try {

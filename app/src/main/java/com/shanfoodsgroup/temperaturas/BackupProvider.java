@@ -17,22 +17,28 @@ import java.util.Objects;
 public class BackupProvider extends ContentProvider {
     private File getFile(Uri uri) throws FileNotFoundException {
         String filename=uri.getLastPathSegment();
-        if(filename==null||!filename.matches("[a-zA-Z0-9_.-]{1,120}"))throw new FileNotFoundException("Invalid name");
-        File dir=Objects.requireNonNull(getContext()).getCacheDir();
-        File[] files=dir.listFiles((d,n)->n.startsWith("export_")&&n.endsWith("_"+filename));
-        if(files==null||files.length==0)throw new FileNotFoundException("Backup no longer available");
-        File latest=files[0];for(File f:files)if(f.lastModified()>latest.lastModified())latest=f;
-        return latest;
+        if(filename==null||!filename.matches("export_[0-9]+_[a-zA-Z0-9_.-]{1,120}"))
+            throw new FileNotFoundException("Invalid name");
+        File f=new File(Objects.requireNonNull(getContext()).getCacheDir(),filename);
+        if(!f.isFile())throw new FileNotFoundException("File no longer available");
+        return f;
     }
     @Override public boolean onCreate(){return true;}
-    @Override public String getType(Uri uri){return uri.toString().endsWith(".csv")?"text/csv":"application/zip";}
+    @Override public String getType(Uri uri){
+        String n=uri.toString();
+        if(n.endsWith(".pdf"))return "application/pdf";
+        if(n.endsWith(".xlsx"))return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        if(n.endsWith(".csv"))return "text/csv";
+        if(n.endsWith(".json"))return "application/json";
+        return "application/zip";
+    }
     @Override public Cursor query(Uri uri,String[] projection,String selection,String[] selectionArgs,String sortOrder){
         String[] columns=projection==null?new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE}:projection;
         MatrixCursor cursor=new MatrixCursor(columns);
         Object[] values=new Object[columns.length];
         File f;try{f=getFile(uri);}catch(FileNotFoundException e){return cursor;}
         for(int i=0;i<columns.length;i++){
-            if(OpenableColumns.DISPLAY_NAME.equals(columns[i]))values[i]=uri.getLastPathSegment();
+            if(OpenableColumns.DISPLAY_NAME.equals(columns[i]))values[i]=f.getName().replaceFirst("^export_[0-9]+_","");
             if(OpenableColumns.SIZE.equals(columns[i]))values[i]=f.length();
         }
         cursor.addRow(values);return cursor;

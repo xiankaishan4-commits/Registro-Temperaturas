@@ -318,3 +318,51 @@ html, body {
 #cleaningRoot .cleaning-record p { white-space:pre-wrap; overflow-wrap:anywhere; }
 
 .history-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .75rem; margin-block: 1rem; }
+
+/* Tiendas · BETA */
+.beta-start {overflow:hidden}
+.shopbar,.task-line,.task-more {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.shopbar strong,.shopbar b,.task-line div,.task-more details {min-width:0;overflow-wrap:anywhere}
+.home-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
+.home-actions button {border:0;border-radius:18px;background:#edf3ff;color:#11365e;padding:15px 11px;text-align:left;font:600 15px/1.35 inherit;font-family:inherit;font-weight:650;font-size:clamp(13px,3.8vw,16px);min-height:54px}
+.home-actions button:first-child {background:#064caa;color:white}
+.home-actions button:nth-child(2){background:#d7f4e9;color:#0b594a}
+.home-actions strong {display:block;margin:10px 0 6px;font-size:22px;letter-spacing:-.4px}
+.home-actions progress {width:100%;height:8px;display:block;accent-color:#17a780;border:0;border-radius:9px;overflow:hidden}
+.home-actions progress::-webkit-progress-bar {background:#90adc555}
+.home-actions progress::-webkit-progress-value {background:#0d8467;border-radius:9px}
+#tempBar::-webkit-progress-value {background:#aee4ff}
+.beta-form {display:grid;gap:13px;margin:14px 0;grid-template-columns:minmax(0,1fr)}
+.beta-form label,#workerBox label {font-size:14px;font-weight:600;display:block;color:#2c4059}
+.beta-form input:not([type=checkbox]),.beta-form select,.beta-form textarea,#workerBox input {display:block;margin-top:5px;width:100%;min-width:0;font:inherit;font-size:16px;font-weight:400}
+.beta-form input[type=checkbox]{vertical-align:middle;width:22px;height:22px;accent-color:#005ac1}
+.beta-form hr,.m3-card hr{border:0;border-top:1px solid #dce5ef;margin:18px 0}
+.link-btn,.task-more summary,.photo-pick {padding:8px 0;font:600 14px/1.4 system-ui;color:#075baa;text-align:left;background:none;border:0;cursor:pointer}
+.cl-tabs .link-btn {padding:8px;font-size:13px;flex-grow:1;text-align:center;border-radius:16px}
+.cl-tabs .current {color:white;background:#075bb9}
+.cl-head #todaySummary {margin:3px 0 12px;color:#40546c;font-size:14px}
+.cl-head .shopbar {margin-bottom:6px}
+#cleaningRoot .cleaning-record {border-radius:18px;padding:15px;margin-bottom:10px;overflow-wrap:anywhere}
+.task-line {justify-content:flex-start}
+.task-line>div {flex:1}
+.task-line .tick {height:29px;width:29px;accent-color:#078058;flex:none;margin:0}
+.task-time {color:#465872;font-size:13px;margin:4px 0}
+.task-line span {font-size:13px}
+.task-more {margin-top:8px;border-top:1px solid #e1e9f4;align-items:flex-start;flex-wrap:wrap;gap:4px}
+.task-more summary,.task-more .link-btn {font-size:13px}
+.task-more details[open] {flex-basis:100%}
+.task-more p {font-size:14px}
+.photo-pick {padding:10px;background:#e4eeff;border-radius:14px;font-size:13px;max-width:90px}
+#openLate,#clDailyBacklog,.issue-text,.state-missed .cl-pending {color:#ad1f1b}
+.state-missed {border-left:4px solid #c12a26}
+.state-open .cl-pending {color:#52637d}
+.state-late .cl-done {color:#aa4900}
+.state-done {border-left:4px solid #16825d}
+.state-late {border-left:4px solid #df771e}
+.proof {display:block;width:94px;height:72px;object-fit:cover;border-radius:10px;margin:10px 0 0 36px}
+#clDaily details summary {font-weight:600;cursor:pointer}
+#clAdmin .m3-btn {margin:4px 0}
+#shopOutStatus:empty,#pdfProgress:empty {display:none}
+#cleanOutputs button {margin:5px 0}
+#shopLabel,#homeShop {font-size:16px}
+@media(max-width:360px){.cl-tabs{gap:2px}.cl-tabs .link-btn{padding:7px 4px;font-size:12px}.beta-start{padding:12px}.home-actions button{padding:11px 6px}}

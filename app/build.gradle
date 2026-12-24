@@ -14,12 +14,12 @@ android {
     compileSdk 35
     buildFeatures { buildConfig true }
     defaultConfig {
-        applicationId 'com.shanfoodsgroup.temperaturas'
+        applicationId 'com.shanfoodsgroup.temperaturas.beta'
         minSdk 29
         targetSdk 35
         // Must increase for future updates. Old APKs with a DIFFERENT key cannot be upgraded in place.
-        versionCode 16
-        versionName '1.7.0'
+        versionCode 17
+        versionName '1.8.0-beta-tiendas.1'
     }
     signingConfigs {
         release {

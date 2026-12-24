@@ -15,6 +15,7 @@
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
     </activity>
+    <receiver android:name=".CleaningReminder" android:exported="false" />
     <receiver android:name=".ReminderReceiver" android:exported="false" />
     <receiver android:name=".ReminderBootReceiver" android:exported="false">
       <intent-filter>
@@ -23,7 +24,7 @@
         <action android:name="android.intent.action.TIMEZONE_CHANGED" />
       </intent-filter>
     </receiver>
-    <provider android:name=".BackupProvider" android:authorities="com.shanfoodsgroup.temperaturas.backups"
+    <provider android:name=".BackupProvider" android:authorities="${applicationId}.backups"
       android:exported="false" android:grantUriPermissions="true" />
   </application>
 </manifest>

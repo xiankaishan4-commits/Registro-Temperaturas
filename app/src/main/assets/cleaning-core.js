@@ -11,10 +11,13 @@ function validatePlan(p){
  for(const key of ['id','taskId'])text(p[key],100,true);
  text(p.area,120,true);text(p.instructions,2000);text(p.assignee,120);
  if(!['daily','periodic'].includes(p.kind)||typeof p.active!=='boolean'||!validDate(p.effectiveFrom)||!validDate(p.startDate)||!Number.isFinite(p.createdAt)||p.createdAt<=0)throw Error('Plan de limpieza no válido');
- if(!['daily','weekly','monthly','interval'].includes(p.frequency))throw Error('Frecuencia no válida');
+ if(!['daily','weekly','monthly','interval','annual'].includes(p.frequency))throw Error('Frecuencia no válida');
  if(!Number.isInteger(p.weekday)||p.weekday<0||p.weekday>6||!Number.isInteger(p.monthday)||p.monthday<1||p.monthday>31||!Number.isInteger(p.interval)||p.interval<1||p.interval>3650)throw Error('Frecuencia fuera de rango');
  if(!Array.isArray(p.slots)||!p.slots.length||p.slots.length>12)throw Error('Indica de 1 a 12 turnos');
  const ids=new Set(); for(const s of p.slots){text(s.id,40,true);text(s.name,60,true);if(ids.has(s.id)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(s.time))throw Error('Turno no válido');ids.add(s.id);}
+ if(p.product!==undefined)text(p.product,500);
+ if(p.photoMode!==undefined&&!['off','optional','required'].includes(p.photoMode))throw Error('Modo de foto no válido');
+ if(p.time!==undefined&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(p.time))throw Error('Hora no válida');
  return p;
 }
 function validateEvent(e){
@@ -23,18 +26,29 @@ function validateEvent(e){
  text(e.person,120,true);text(e.notes,2000);
  if(!['Realizado','Pendiente'].includes(e.status)||!Number.isFinite(e.recordedAt)||e.recordedAt<=0||
    (e.status==='Realizado' ? e.completedAt!==e.recordedAt : e.completedAt!==null))throw Error('Hora/estado de limpieza no válido');
+ for(const field of ['incident','action'])if(e[field]!==undefined)text(e[field],2000);
+ if(e.photo!=null&&(typeof e.photo!=='string'||!/^data:image\/(jpeg|png|webp);base64,/i.test(e.photo)))throw Error('Fotografía de limpieza no válida');
  return e;
 }
 function validateBackup(data){
  if(data===undefined)return {schema:1,plans:[],events:[]};
  if(!data||data.schema!==1||!Array.isArray(data.plans)||!Array.isArray(data.events)||data.plans.length>10000||data.events.length>100000)throw Error('Copia de limpieza no válida');
  for(const [rows,check] of [[data.plans,validatePlan],[data.events,validateEvent]]){const ids=new Set();for(const row of rows){check(row);if(ids.has(row.id))throw Error('ID duplicado en limpieza');ids.add(row.id);}}
+ if(data.reviews!==undefined){
+  if(!Array.isArray(data.reviews))throw Error('Verificaciones no válidas');
+  const ids=new Set();
+  for(const v of data.reviews){
+   if(!v||!validDate(v.date)||v.id!==v.date||ids.has(v.id)||!Number.isFinite(v.at)||v.at<=0)throw Error('Verificación no válida');
+   text(v.person,120,true);text(v.notes,2000);ids.add(v.id);
+  }
+ }
  return data;
 }
 function due(p,iso){
  if(iso<p.startDate)return false;
  const d=new Date(iso+'T00:00:00Z');
  if(p.kind==='daily'||p.frequency==='daily')return true;
+ if(p.frequency==='annual')return iso.slice(5,7)===p.startDate.slice(5,7)&&d.getUTCDate()===Math.min(Number(p.startDate.slice(8)),new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate());
  if(p.frequency==='weekly')return d.getUTCDay()===p.weekday;
  if(p.frequency==='monthly')return d.getUTCDate()===Math.min(p.monthday,new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate());
  return (day(iso)-day(p.startDate))%p.interval===0;
@@ -46,7 +60,7 @@ function revisions(plans){
 }
 function latest(plans){return [...revisions(plans).values()].map(g=>g[g.length-1]);}
 const areaCollator = new Intl.Collator('es');
-const periodicSlot = {id:'periodic', name:'Periódica', time:'00:00'};
+const periodicSlot = {id:'periodic', name:'Periódica', time:'21:00'};
 
 function prepare(plans, events) {
  const groups = revisions(plans);
@@ -71,7 +85,7 @@ function prepare(plans, events) {
     const start = day(plan.startDate);
     const end = i + 1 < group.length ? Math.min(rangeEnd, day(group[i + 1].effectiveFrom) - 1) : rangeEnd;
     const begin = Math.max(rangeStart, day(plan.effectiveFrom), start);
-    const slots = (plan.kind === 'daily' ? plan.slots : [periodicSlot]).filter(slot =>
+    const slots = (plan.kind === 'daily' ? plan.slots : [{...periodicSlot,time:plan.time||periodicSlot.time}]).filter(slot =>
       !filter.shift || filter.shift === (plan.kind === 'periodic' ? 'periodic' : slot.name));
     if (!slots.length) continue;
 
@@ -105,6 +119,10 @@ function prepare(plans, events) {
     result.push({
      id, taskId:plan.taskId, planId:plan.id, area:plan.area, instructions:plan.instructions,
      date:iso, shift:slot.name, kind:plan.kind, plannedTime:slot.time, status, person,
+     slotId:slot.id,frequency:plan.kind==='daily'?'daily':plan.frequency,interval:plan.interval,
+     dueAt:new Date(iso+'T'+slot.time+':59.999').getTime(),
+     photoMode:plan.photoMode||'optional',product:plan.product||'',photo:event?.photo||null,
+     incident:event?.incident||'',action:event?.action||'',storeSnapshot:event?.storeSnapshot||plan.storeSnapshot,
      notes:event ? event.notes : '', completedAt:event ? event.completedAt : null, recordedAt:event ? event.recordedAt : null
     });
    });

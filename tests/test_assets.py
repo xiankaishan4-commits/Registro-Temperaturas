@@ -38,7 +38,7 @@ class AssetsTest(unittest.TestCase):
         self.assertIn('application/pdf',java)
         self.assertIn('application/zip',java)
         self.assertIn('cleaning-vendor/',java)
-        self.assertIn('nativeExport(reports(), name)',(ASSETS/'app.js').read_text(encoding='utf-8'))
+        self.assertIn('nativeExport(reports(), name,',(ASSETS/'app.js').read_text(encoding='utf-8'))
         self.assertIn('PDFDocument.create()', (ASSETS/'report-core.js').read_text(encoding='utf-8'))
         self.assertIn('report-core',java)
         html=(ASSETS/'index.html').read_text(encoding='utf-8')
@@ -51,6 +51,6 @@ class AssetsTest(unittest.TestCase):
         self.assertIn('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',java)
         self.assertIn('copias de seguridad',html.lower())
         gradle=(ROOT/'app/build.gradle').read_text(encoding='utf-8')
-        self.assertIn('versionCode 16',gradle)
+        self.assertIn('versionCode 17',gradle)
 
 if __name__=='__main__': unittest.main()
