@@ -1059,7 +1059,7 @@
     try {
       if (window.RTCleaning) await window.RTCleaning.refresh();
       const json = JSON.stringify(await shops.backup(backupData()));
-      await saveFile(new Blob([json], {type:'application/json'}), `Registro_Temperaturas_Backup_${getTodayISO()}.json`);
+      await saveFile(new Blob([json], {type:'application/json'}), `Temperaturas_BETA_Backup_${getTodayISO()}.json`);
       showSnackbar('Copia técnica JSON guardada. No es el informe para entregar.');
     } catch(e) { showSnackbar('Error al guardar JSON: ' + e.message); }
   }
@@ -1074,7 +1074,7 @@
         { name: 'backup_datos.json', data: payload },
         { name: 'informe_temperaturas.csv', data: RecordCore.csv(RecordCore.exportRows(recordsCache,devicesCache)) }
       ]);
-      const fileName = `Registro_Temperaturas_Backup_${getTodayISO()}.zip`;
+      const fileName = `Temperaturas_BETA_Backup_${getTodayISO()}.zip`;
       if (window.AndroidBridge) {
         await nativeExport(zipBlob, fileName, mode);
         statusEl.textContent = mode === 'share' ? 'Selecciona Drive u otra aplicación y comprueba que se ha subido.' :
