@@ -67,7 +67,9 @@ function updateDay(){
   $('cleaningDay').textContent=completed+' / '+n.total;
   $('cleanBar').value=n.total?completed/n.total:0;
   $('shopLabel').textContent=S.title(S.selected());
-  $('todaySummary').textContent=completed+' de '+n.total+' tareas · '+(n.total-completed)+' pendientes';
+  $('todaySummary').textContent=completed+' de '+n.total+' hechas · '+(n.total-completed)+' pendientes';
+  $('clProgress').value=n.total?completed/n.total:0;
+  $('clDailyControls').classList.toggle('hidden',!n.total);
   $('planWelcome').classList.toggle('hidden',plans.length>0);
   $('useTemplate').disabled=plans.some(p=>p.preset);
   const yesterday=C.next(today,-1);
@@ -94,30 +96,48 @@ function openHistory(pending=false){
   pageIndex.clHistory=0;
   document.querySelector('[data-cl-tab="clHistory"]').click();
 }
-function card(r){
+const compactStatus={done:'Hecha',late:'Hecha tarde',missed:'Vencida',open:'Pendiente'};
+const cameraSymbol=`<svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M3 6.5h4L9 4h6l2 2.5h4a1.5 1.5 0 0 1 1.5 1.5v10a2 2 0 0 1-2 2h-17a2 2 0 0 1-2-2V8A1.5 1.5 0 0 1 3 6.5Z"/><circle cx="12" cy="13" r="4"/></svg>`;
+function card(r,i){
   const done=!!r.completedAt,id=esc(r.id),state=P.state(r),mode=r.photoMode;
-  const shot=drafts.get(r.id)?.photo;
-  const guide=[r.instructions||'Consulta el procedimiento de la tienda.',r.product||'Consultar la ficha de la sección'];
+  const shot=drafts.get(r.id)?.photo||r.photo;
+  const [title,hint]=P.brief(r);
+  const expanded=activePanel+'Info'+i;
+  const cameraLabel=shot?'Foto añadida':mode==='required'?'Foto obligatoria':'Foto opcional';
+  const date=activePanel==='clDaily'?'':r.date.split('-').reverse().join('/')+' · ';
+  const detailTime=r.kind==='daily'?r.shift:P.labels[r.frequency];
   const info=done?`${esc(r.person)} · ${esc(fmt(r.completedAt))}`:r.person?'Asignada a '+esc(r.person):'';
   return `<article class="m3-card cleaning-record state-${state}">
    <div class="task-line">
-    ${Art.html(r)}
-    <div><strong>${esc(r.area)}</strong>
-     <div class="task-time">${activePanel==='clDaily'?'':r.date+' · '}${esc(r.kind==='daily'?r.shift:P.labels[r.frequency])} · ${esc(r.plannedTime)}</div>
-     <span class="${done?'cl-done':'cl-pending'}">${esc(P.status[state])}</span>
-     ${info?`<div class="task-time">${info}</div>`:''}</div>
+    <button class="task-open" type="button" aria-expanded="false" aria-controls="${expanded}" data-task-open aria-label="${esc(r.area)} · ${date}${esc(r.plannedTime)} · ${compactStatus[state]} · Ver detalles">
+      ${Art.html(r)}
+      <span class="task-copy">
+       <strong>${esc(title)}</strong>
+       ${hint?`<span class="task-hint">${esc(hint)}</span>`:''}
+       <span class="task-time">${date}${esc(r.plannedTime)} · <span class="${done?'cl-done':'cl-pending'}">${compactStatus[state]}</span></span>
+       ${r.incident?'<span class="issue-text">⚠ Incidencia</span>':''}
+      </span>
+    </button>
+    ${!done&&mode!=='off'?`<label class="photo-pick${shot?' attached':mode==='required'?' required':''}" title="${cameraLabel}">
+      ${cameraSymbol}${shot?'<b>✓</b>':mode==='required'?'<b>✱</b>':''}<input type="file" accept="image/*" class="hidden-file-input" aria-label="${cameraLabel}" data-shot="${id}">
+     </label>`:''}
     <label class="tick-target"><input class="tick" type="checkbox" aria-label="Completar ${esc(r.area)} · ${esc(r.shift)}" data-tick="${id}" ${done?'checked disabled':''}></label>
    </div>
-   ${r.incident||r.action?`<p class="issue-text">${esc(r.incident)} · ${esc(r.action)}</p>`:''}
-   ${r.notes?`<p>${esc(r.notes)}</p>`:''}
-   ${shot||r.photo?`<img alt="Foto de limpieza" loading="lazy" class="proof" data-proof="${id}">`:''}
-   <div class="task-more"><details><summary>Método<span class="action-extra"> y producto</span></summary><p>${esc(guide[0])}</p><p><b>Producto</b> · ${esc(guide[1])}</p>
-   <small>Consultar el plan vigente de la tienda y la etiqueta del producto.</small>
-   ${r.storeSnapshot?`<p>${esc(r.storeSnapshot.company)} · ${esc(S.title(r.storeSnapshot))}</p>`:''}</details>
-   ${done?'':`<button class="link-btn" type="button" data-complete="${id}">Incidencia<span class="action-extra"> / notas</span></button>`}
-   ${!done&&mode!=='off'?`<label class="photo-pick">${shot?'✓ Foto':mode==='required'?'📷 Foto *':'📷 Foto'}<input type="file" accept="image/*" class="hidden-file-input" data-shot="${id}"></label>`:''}</div>
+   <div class="task-detail hidden" id="${expanded}">
+    <strong>${esc(r.area)} · ${esc(detailTime)}</strong>
+    ${info?`<p>${info}</p>`:''}
+    <p>${esc(r.instructions||'Consulta el procedimiento de la tienda.')}</p>
+    <p><b>Producto</b> · ${esc(r.product||'Consultar la ficha de la sección')}</p>
+    ${!done&&mode!=='off'?`<p>${cameraLabel}</p>`:''}
+    ${r.incident||r.action?`<p class="issue-text">${esc(r.incident)} · ${esc(r.action)}</p>`:''}
+    ${r.notes?`<p>${esc(r.notes)}</p>`:''}
+    ${shot?`<img alt="Foto de limpieza" loading="lazy" class="proof" data-proof="${id}">`:''}
+    ${r.storeSnapshot?`<small>${esc(r.storeSnapshot.company)} · ${esc(S.title(r.storeSnapshot))}</small>`:''}
+    ${done?'':`<button class="link-btn" type="button" data-complete="${id}">Incidencia / notas</button>`}
+   </div>
   </article>`;
 }
+
 function proofImages(el){
   for(const img of el.querySelectorAll('[data-proof]')){
     const r=displayedRows.get(img.dataset.proof);
@@ -167,6 +187,7 @@ async function activate(){
   }catch(err){api.showSnackbar(err.message);}finally{busy=false;}
 }
 function bindFast(){
+  $('clOnlyPending').onchange=()=>{pageIndex.clDaily=0;renderPanel();};
   $('presetStart').value=$('presetStart').min=C.date();
   $('useTemplate').onclick=activate;
   $('startTemplate').onclick=()=>document.querySelector('[data-cl-tab="clAdmin"]').click();
@@ -290,8 +311,9 @@ function renderPanel(){
  try {
   if (activePanel === 'clDaily') {
    const schedule = querySchedule();
-   const rows=schedule.rows({},today).sort((a,b)=>a.plannedTime.localeCompare(b.plannedTime));
-   renderRows('clDaily',rows,'No hay controles previstos para hoy.');
+   const todayRows=schedule.rows({},today).sort((a,b)=>a.plannedTime.localeCompare(b.plannedTime));
+   const rows=$('clOnlyPending').checked?todayRows.filter(r=>!r.completedAt):todayRows;
+   renderRows('clDaily',rows,todayRows.length?'Todo hecho por hoy.':'No hay controles previstos para hoy.');
   } else if (activePanel === 'clPeriodic') {
    const schedule = querySchedule();
    const yesterday = C.next(today, -1);
@@ -338,13 +360,14 @@ async function attach(config){
  $('cleaningRoot').innerHTML=`
  <div class="m3-card cl-head">
   <div class="shopbar"><b id="shopLabel"></b><button class="link-btn" id="clBack">Inicio</button></div>
-  <h2 class="card-title">Limpieza de hoy</h2><p id="todaySummary"></p>
-  <div id="workerBox"><label>¿Quién realiza la limpieza?<select id="workerPick" class="m3-select hidden"></select><input class="m3-input" id="worker" list="clPeople" placeholder="Elige o escribe tu nombre" maxlength="120" autocomplete="off"></label></div>
+  <p id="todaySummary"></p><progress id="clProgress" aria-label="Limpieza de hoy" max="1" value="0"></progress>
+  <div id="workerBox"><label><select aria-label="¿Quién realiza la limpieza?" id="workerPick" class="m3-select hidden"></select><input class="m3-input" aria-label="Nombre del empleado" id="worker" list="clPeople" placeholder="Elige o escribe tu nombre" maxlength="120" autocomplete="off"></label></div>
   <div class="cl-tabs"><button class="link-btn" data-cl-tab="clDaily">Hoy</button><button class="link-btn" data-cl-tab="clPeriodic">Periódicas</button><button class="link-btn" data-cl-tab="clHistory">Historial</button><button class="link-btn" data-cl-tab="clAdmin">Plan</button></div>
  </div>
  <div id="clDaily" class="cl-panel">
   <div class="m3-card" id="planWelcome"><h3>Prepara tu plan</h3><p>Activa las 31 tareas de la plantilla o crea las tuyas.</p><button id="startTemplate" class="m3-btn m3-btn-tonal">Configurar plan</button></div>
-  <button class="link-btn hidden" id="clDailyBacklog"></button><div id="clDailyRows"></div>${pager('clDaily')}
+  <button class="link-btn hidden" id="clDailyBacklog"></button><div id="clDailyControls"><label><input id="clOnlyPending" type="checkbox">Solo pendientes</label><small>Toca para ver detalles</small></div>
+  <div id="clDailyRows"></div>${pager('clDaily')}
   <details class="m3-card"><summary>Verificación diaria del responsable</summary>
    <form id="verifyForm" class="beta-form"><p id="verifyResult"></p><label>Responsable<input class="m3-input" id="verifyPerson" list="clPeople" maxlength="120" required></label>
    <label>Observaciones<textarea class="m3-input" id="verifyNotes" maxlength="2000"></textarea></label>
@@ -380,6 +403,12 @@ async function attach(config){
  $('btnOpenCleaning').onclick=open;$('clBack').onclick=()=>api.switchView('view-home');
  $('cleaningRoot').addEventListener('click',async e=>{
   const b=e.target.closest('button');if(!b)return;
+  if(b.hasAttribute('data-task-open')){
+   const show=b.getAttribute('aria-expanded')!=='true';
+   b.setAttribute('aria-expanded',String(show));
+   $(b.getAttribute('aria-controls')).classList.toggle('hidden',!show);
+   return;
+  }
   if (b.dataset.clTab) {
    activePanel = b.dataset.clTab;
    document.querySelectorAll('.cl-panel').forEach(el => el.classList.toggle('hidden', el.id !== activePanel));
@@ -419,7 +448,7 @@ async function attach(config){
    const now=C.date();
    if(now!==renderedDay){workerOptions(true);$('verifyNotes').value='';$('presetStart').min=now;renderedDay=now;api.refreshHome();}
    updateDay();
-   if($('view-cleaning').classList.contains('active')&&activePanel==='clDaily'&&!busy&&!$('cleaningRoot').querySelector('.m3-modal-backdrop:not(.hidden)')&&!$('cleaningRoot').querySelector('details[open]'))renderPanel();
+   if($('view-cleaning').classList.contains('active')&&activePanel==='clDaily'&&!busy&&!$('cleaningRoot').querySelector('.m3-modal-backdrop:not(.hidden)')&&!$('clDaily').querySelector('details[open],.task-open[aria-expanded=true]'))renderPanel();
  },60000);
  renderedDay=C.date();
 }

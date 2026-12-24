@@ -16,7 +16,7 @@ spec.loader.exec_module(beta)
 class BetaPublishingTest(unittest.TestCase):
     def test_prerelease_keeps_stable_and_verifies_actual_download(self):
         with tempfile.TemporaryDirectory() as directory:
-            version = '1.8.0-beta-tiendas.1'
+            version = '1.8.0-beta-tiendas.3'
             tag = 'v' + version
             name = 'Temperaturas_BETA_' + tag + '.apk'
             apk = Path(directory, name)
@@ -26,7 +26,8 @@ class BetaPublishingTest(unittest.TestCase):
             stable = {'id':10, 'tag_name':'v1.6.1', 'draft':False, 'prerelease':False}
             release = {'id':11, 'tag_name':tag, 'draft':True, 'prerelease':True,
                        'target_commitish':'a'*40, 'html_url':f'https://github.com/{beta.REPO}/releases/tag/{tag}',
-                       'assets':[{'name':name,'digest':'sha256:'+digest,'state':'uploaded','browser_download_url':url}]}
+                       'assets':[{'name':name,'digest':'sha256:'+digest,'state':'uploaded','browser_download_url':url},
+                                 {'name':'SHA256SUMS','state':'uploaded','browser_download_url':url.rsplit('/',1)[0]+'/SHA256SUMS'}]}
             releases = [stable]
             calls = []
             def gh(*args):
@@ -35,6 +36,9 @@ class BetaPublishingTest(unittest.TestCase):
                     endpoint = args[-1]
                     if endpoint.endswith('/latest'): return json.dumps(stable)
                     if '/matching-refs/' in endpoint: return '[]'
+                    # A newly created draft may not appear in the first listing.
+                    if len(releases)>1 and calls.count(args)==2:
+                        return json.dumps([[stable]])
                     return json.dumps([releases])
                 if args[:2] == ('release', 'create'):
                     self.assertIn('--prerelease', args)
@@ -56,8 +60,10 @@ class BetaPublishingTest(unittest.TestCase):
             env = {'APP_VERSION':version, 'APP_VERSION_CODE':'12', 'GITHUB_SHA':'a'*40,
                    'GITHUB_REPOSITORY':beta.REPO, 'GITHUB_REF':'refs/heads/beta/tiendas-limpieza',
                    'RUNNER_TEMP':directory, 'GITHUB_RUN_ID':'123', 'GITHUB_STEP_SUMMARY':directory+'/summary'}
-            with patch.dict(os.environ, env), patch.object(beta, 'gh', side_effect=gh), patch.object(beta.urllib.request, 'urlopen', side_effect=public_fetch):
+            with patch.object(beta.time, 'sleep') as sleep, patch.dict(os.environ, env), patch.object(beta, 'gh', side_effect=gh), patch.object(beta.urllib.request, 'urlopen', side_effect=public_fetch):
                 beta.main()
+            sleep.assert_called_once_with(2)
+            self.assertEqual(len([c for c in calls if c[:2] == ('release','create')]),1)
             self.assertTrue(release['prerelease'])
             self.assertFalse(release['draft'])
             self.assertEqual(len([c for c in calls if c[:2] == ('release','edit')]),1)

@@ -18,8 +18,8 @@ android {
         minSdk 29
         targetSdk 35
         // Must increase for future updates. Old APKs with a DIFFERENT key cannot be upgraded in place.
-        versionCode 18
-        versionName '1.8.0-beta-tiendas.2'
+        versionCode 19
+        versionName '1.8.0-beta-tiendas.3'
     }
     signingConfigs {
         release {

@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 import urllib.request
 
 REPO = 'xiankaishan4-commits/Registro-Temperaturas'
@@ -50,6 +51,7 @@ def main():
 
 Aplicación de prueba independiente para Android 10 o posterior. Se instala junto a la aplicación oficial y conserva los datos en su propio espacio. No desinstales la aplicación oficial.
 
+- En Hoy, cada fila muestra una imagen, una indicación breve y la hora límite. Toca la imagen o el nombre para ver el método, el producto o anotar una incidencia. La casilla de la derecha guarda el trabajo. Activa «Solo pendientes» para ocultar lo terminado.
 - Cada tarea de limpieza lleva una ilustración en Hoy, Periódicas, Historial y Plan. Las 31 tareas de la plantilla se reconocen automáticamente, también si ya estaban activadas.
 - En Plan puedes elegir entre 36 imágenes al añadir o modificar una tarea. Se incluyen en el APK y funcionan sin conexión. Las fotos reales de limpieza se guardan por separado.
 - Si ya usas esta BETA, actualízala sin desinstalarla. No necesitas volver a activar la plantilla ni importar una copia.
@@ -70,9 +72,20 @@ La cámara, las notificaciones y el envío a otras aplicaciones requieren una pr
         sums.write_text(f'{expected}  {name}\n', encoding='utf-8')
         gh('release', 'create', tag, str(apk), str(sums), '--repo', REPO, '--target', source,
            '--title', 'Temperaturas BETA · Tiendas ' + tag, '--notes-file', str(notes_file), '--prerelease', '--latest=false', '--draft')
-        # Drafts are visible to the authenticated runner via the list endpoint.
-        releases = [r for page in json.loads(gh('api', '--paginate', '--slurp', f'repos/{REPO}/releases?per_page=100')) for r in page]
-        release, = [r for r in releases if r['tag_name'] == tag]
+        # The list can briefly lag behind draft creation. Only repeat reads.
+        for delay in (0, 2, 4, 8, 12, 16, 20):
+            if delay:
+                time.sleep(delay)
+            pages = json.loads(gh('api', '--paginate', '--slurp', f'repos/{REPO}/releases?per_page=100'))
+            matches = [r for page in pages for r in page if r['tag_name'] == tag]
+            if not matches:
+                continue
+            release, = matches
+            assert release['target_commitish'] == source and release['prerelease'] and release['draft']
+            if {name, 'SHA256SUMS'}.issubset(a['name'] for a in release['assets']):
+                break
+        else:
+            raise RuntimeError('No se pudo verificar el borrador y sus dos archivos. No se ha publicado.')
     # Download draft assets and compare bytes before publishing.
     with tempfile.TemporaryDirectory() as directory:
         gh('release', 'download', tag, '--repo', REPO, '--dir', directory)

@@ -27,6 +27,7 @@ const wait=(page,fn)=>page.waitForFunction(fn);
   await page.setViewportSize({width:390,height:844});
   await page.locator('[data-cl-tab="clAdmin"]').click();await page.locator('#clAddDaily').click();await page.locator('#clPlanArea').fill('Horno');await page.locator('#clAssignee').fill('Ana');await page.locator('#clPlanForm button[type=submit]').click();await page.locator('#clPlanModal').waitFor({state:'hidden'});
   await page.locator('[data-cl-tab="clDaily"]').click();assert.equal(await page.locator('#clDailyRows .cleaning-record').count(),2);
+  await page.locator('#clDailyRows [data-task-open]').first().click();
   await page.locator('#clDailyRows [data-complete]').first().click();await page.locator('#clPerson').fill('Luis');await page.locator('#clNotes').fill('Limpieza y desinfección');
   // Real aborted transaction must retain form and original pending state.
   await page.evaluate(()=>{const add=IDBObjectStore.prototype.add;IDBObjectStore.prototype.add=function(...args){IDBObjectStore.prototype.add=add;const req=add.apply(this,args);this.transaction.abort();return req;};});

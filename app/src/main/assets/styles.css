@@ -321,8 +321,8 @@ html, body {
 
 /* Tiendas · BETA */
 .beta-start {overflow:hidden}
-.shopbar,.task-line,.task-more {display:flex;align-items:center;justify-content:space-between;gap:10px}
-.shopbar strong,.shopbar b,.task-line div,.task-more details {min-width:0;overflow-wrap:anywhere}
+.shopbar {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.shopbar strong,.shopbar b {min-width:0;overflow-wrap:anywhere}
 .home-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
 .home-actions button {border:0;border-radius:18px;background:#edf3ff;color:#11365e;padding:15px 11px;text-align:left;font:600 15px/1.35 inherit;font-family:inherit;font-weight:650;font-size:clamp(13px,3.8vw,16px);min-height:54px}
 .home-actions button:first-child {background:#064caa;color:white}
@@ -337,23 +337,74 @@ html, body {
 .beta-form input:not([type=checkbox]),.beta-form select,.beta-form textarea,#workerBox input {display:block;margin-top:5px;width:100%;min-width:0;font:inherit;font-size:16px;font-weight:400}
 .beta-form input[type=checkbox]{vertical-align:middle;width:22px;height:22px;accent-color:#005ac1}
 .beta-form hr,.m3-card hr{border:0;border-top:1px solid #dce5ef;margin:18px 0}
-.link-btn,.task-more summary,.photo-pick {padding:8px 0;font:600 14px/1.4 system-ui;color:#075baa;text-align:left;background:none;border:0;cursor:pointer}
+.link-btn {padding:8px 0;font:600 14px/1.4 system-ui;color:#075baa;text-align:left;background:none;border:0;cursor:pointer}
 .cl-tabs .link-btn {padding:8px;font-size:13px;flex-grow:1;text-align:center;border-radius:16px}
 .cl-tabs .current {color:white;background:#075bb9}
-.cl-head #todaySummary {margin:3px 0 12px;color:#40546c;font-size:14px}
-.cl-head .shopbar {margin-bottom:6px}
-#cleaningRoot .cleaning-record {border-radius:18px;padding:15px;margin-bottom:10px;overflow-wrap:anywhere}
-.task-line {justify-content:flex-start}
-.task-line>div {flex:1}
-.task-line .tick {height:29px;width:29px;accent-color:#078058;flex:none;margin:0}
-.task-time {color:#465872;font-size:13px;margin:4px 0}
-.task-line span {font-size:13px}
-.task-more {margin-top:8px;border-top:1px solid #e1e9f4;align-items:flex-start;flex-wrap:wrap;gap:4px}
-.task-more summary,.task-more .link-btn {font-size:13px}
-.task-more details[open] {flex-basis:100%}
-.task-more p {font-size:14px}
-.photo-pick {padding:10px;background:#e4eeff;border-radius:14px;font-size:13px;max-width:90px}
-#openLate,#clDailyBacklog,.issue-text,.state-missed .cl-pending {color:#ad1f1b}
+/* One compact row per job. Only the checkbox marks it as completed. */
+#cleaningRoot .cleaning-record {
+  border-radius: 15px; padding: 8px 8px 8px 10px; margin-bottom: 7px;
+  overflow-wrap: anywhere; border-left-width: 4px; box-shadow: none;
+}
+.task-line,.task-open,.plan-line { display:flex; align-items:center; min-width:0; }
+.task-line { gap:2px; }
+.task-open {
+  flex:1; border:none; font:inherit; text-align:left; color:#132e4c; cursor:pointer;
+  background:none; padding:0; gap:11px; border-radius:8px;
+}
+.task-open:active { background:#f3f7ff; }
+.task-copy { flex:1; min-width:0; line-height:1.28; }
+.task-copy strong { font-size:15px; font-weight:700; display:block; overflow-wrap:anywhere; }
+.task-copy strong::after {
+  content:""; display:inline-block; width:5px; height:5px; margin:0 0 3px 8px;
+  border:solid #55708a; border-width:0 1.6px 1.6px 0; transform:rotate(45deg);
+}
+.task-open[aria-expanded=true] strong::after { transform:rotate(225deg); margin-bottom:0; }
+.task-hint { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; font-size:12.5px; color:#445973; margin-top:2px; }
+.task-time,.task-copy .issue-text {
+  display:block; color:#495e79; font-size:12px; font-variant-numeric:tabular-nums; margin-top:3px;
+}
+.task-detail {
+  font-size:14px; padding:12px 6px 3px; margin-top:8px;
+  border-top:1px solid #e1e9f4; color:#2b445e; line-height:1.42;
+}
+.task-detail p { margin:6px 0; }
+.task-detail small { display:block; margin:7px 0; color:#51667c; }
+.task-detail .link-btn { display:block; padding:10px 0; }
+.task-line .tick-target,.photo-pick {
+  display:grid; place-items:center; flex:none; height:46px; width:44px; margin:0; cursor:pointer;
+}
+.task-line .tick { height:27px; width:27px; accent-color:#078058; margin:0; cursor:pointer; }
+.photo-pick { padding:0; color:#436998; position:relative; border-radius:14px; }
+.photo-pick.required { color:#005ac1; background:#e8f1ff; }
+.photo-pick.attached { color:#086247; background:#def6ed; }
+.photo-pick b { position:absolute; top:1px; right:3px; font-size:12px; }
+.photo-pick.required b { color:#a03d00; }
+#clDailyControls { display:flex; align-items:center; justify-content:space-between; gap:5px; margin:4px 0 9px; flex-wrap:wrap; }
+#clDailyControls label { display:flex; align-items:center; font-size:13px; font-weight:650; gap:6px; min-height:36px; }
+#clOnlyPending { width:20px; height:20px; margin:0; accent-color:var(--md-primary); }
+#clDailyControls small { color:#425e7a; font-size:12px; }
+#cleaningRoot .cl-head { padding:12px 14px; margin-bottom:5px; }
+.cl-head .shopbar { margin:0; }
+.cl-head .shopbar .link-btn { padding:4px; }
+#cleaningRoot .cl-head #todaySummary { margin:3px 0 5px; color:#244668; font-size:14px; font-weight:600; }
+#clProgress { display:block; width:100%; height:6px; border:0; border-radius:5px; overflow:hidden; background:#e6edf7; margin:7px 0 11px; }
+#clProgress::-webkit-progress-bar { background:#e6edf7; }
+#clProgress::-webkit-progress-value { background:#0b896a; border-radius:5px; }
+#cleaningRoot .cl-head #workerBox .m3-input,#cleaningRoot .cl-head #workerBox .m3-select { margin:0 0 4px; padding:9px 10px; min-height:43px; }
+#cleaningRoot .cl-tabs { margin-top:7px; gap:3px; }
+#cleaningRoot .cl-tabs .link-btn { padding:7px 4px; }
+#cleaningRoot .task-line .task-picture { --side:48px; }
+@media(max-width:355px) {
+  #cleaningRoot .task-line .task-picture { --side:40px; }
+  .task-open { gap:7px; }
+  #cleaningRoot .cleaning-record { padding:8px 4px 8px 7px; }
+  .task-line { gap:0; }
+  .task-copy strong { font-size:14px; }
+  .task-hint { font-size:12px; }
+}
+
+
+#openLate,#clDailyBacklog,.issue-text,.task-copy .issue-text,.state-missed .cl-pending {color:#ad1f1b}
 .state-missed {border-left:4px solid #c12a26}
 .state-open .cl-pending {color:#52637d}
 .state-late .cl-done {color:#aa4900}
@@ -378,16 +429,7 @@ html, body {
   display: block; flex: none;
   background: url("cleaning-tasks.webp") no-repeat;
 }
-.task-line { gap: 12px; }
-.task-line .tick-target {
-  width: 44px; height: 48px; display: grid; place-items: center;
-  cursor: pointer; flex: none;
-}
-.task-line .tick { cursor: pointer; }
-.task-line strong, .plan-line strong { line-height: 1.25; display: block; }
-.task-more { align-items: center; padding-top: 6px; gap: 5px; }
-.task-more .photo-pick { padding: 9px 10px; white-space: nowrap; text-align: center; }
-.task-more .link-btn, .task-more summary { padding: 10px 0; }
+.plan-line strong { line-height: 1.25; }
 .plan-line { display: flex; align-items: center; gap: 12px; overflow-wrap: anywhere; }
 .plan-line .task-picture { --side: 46px; }
 .pic-panel { border: 1px solid #d5deeb; border-radius: 14px; margin-bottom: 14px; }
@@ -413,12 +455,6 @@ html, body {
 #clPictureOptions .pic-auto {
   grid-column: 1/-1; background: #edf4ff; color: #075baa; font-weight: 600; min-height: 42px;
 }
-@media (max-width: 425px) {
-  .task-more .action-extra { display: none; }
-}
 @media (max-width: 355px) {
-  .task-line { gap: 8px; }
-  .task-line .task-picture { --side: 44px; }
   .pic-panel summary { gap: 7px; padding: 8px; }
-  .task-more .photo-pick { padding: 9px 7px; }
 }

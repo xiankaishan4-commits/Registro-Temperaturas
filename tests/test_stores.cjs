@@ -23,6 +23,9 @@ const Art=RTCleaningPictures;
 assert.equal(new Set(plans.map(Art.resolve)).size,31);
 for(const p of plans){
   assert.notEqual(Art.resolve(p),'clean',p.area);
+  const [title,hint]=P.brief(p);
+  assert(title&&hint&&title.length<=24&&hint.length<=37,p.area);
+  assert.deepEqual(P.brief({...p,area:'Ejemplo',instructions:'Texto propio.'}),['Ejemplo','Texto propio']);
   assert.equal(Art.resolve(p),Art.resolve({area:'Renombrada',preset:p.preset}));
   assert.equal(Art.resolve(p),Art.resolve({area:p.area}),p.area);
 }

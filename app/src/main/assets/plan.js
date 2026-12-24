@@ -43,6 +43,52 @@
     ]],
     ['annual',[['Techos','Programar la limpieza apropiada para el tipo de techo con el personal autorizado.',approved]]]
   ];
+  // Short display copy for the original template only. Saved shop instructions
+  // take precedence and remain available in full in the expandable panel.
+  const captions=[
+    ['Bancada','Retira restos y limpia la mesa'],
+    ['Utensilios','Limpia los útiles de panadería'],
+    ['Soporte de bolsas','Limpia la base y el soporte'],
+    ['Envasadora','Repasa también la etiquetadora'],
+    ['Suelo del obrador','Recoge los restos y friega'],
+    ['Zona de fruta','Limpia la zona de corte'],
+    ['Cajas','Repasa el mueble y vacía papeleras'],
+    ['Cestas','Retira los restos del lote de hoy'],
+    ['Carros','Revisa asas y aparcamiento'],
+    ['Aseos','Revisa WC, lavabo y suelo'],
+    ['Vestuarios','Repasa taquillas y suelo'],
+    ['Almacén','Revisa estantes y suelo'],
+    ['Sala de descanso','Limpia la mesa y retira residuos'],
+    ['Sala de ventas','Recoge los restos y friega'],
+    ['Estanterías','Limpia el tramo asignado'],
+    ['Expositor de pan','Retira las migas'],
+    ['Bandejas de horno','Deben quedar limpias y secas'],
+    ['Cortadora de pan','Retira restos según el manual'],
+    ['Carro bandejero','Limpia guías y estructura'],
+    ['Cuarto de basuras','Revisa suelo, paredes y cubos'],
+    ['Carretilla','Revisa también la transpaleta'],
+    ['Suelo de cámaras','Recoge los restos y friega'],
+    ['Armario de limpieza','Revisa el interior y el exterior'],
+    ['Desagües','Revisa rejillas y sumideros'],
+    ['Horno','Limpia el interior y el exterior'],
+    ['Paredes del obrador','Repasa zonas de difícil acceso'],
+    ['Carro de salida','Retira los restos de las guías'],
+    ['Cámaras','Revisa puertas, juntas y paredes'],
+    ['Congeladores','Incluye los arcones'],
+    ['Bases de transporte','Limpia la base y revisa las ruedas'],
+    ['Techos','Coordina con personal autorizado']
+  ];
+  const byPreset=new Map();
+  for(const [type,items] of groups)items.forEach(([area,instructions],index)=>{
+    byPreset.set(type+'-'+index,{area,instructions,caption:captions[byPreset.size]});
+  });
+  function brief(r){
+    const original=byPreset.get(r.preset);
+    if(original&&original.area===r.area&&original.instructions===r.instructions)return original.caption;
+    const hint=(r.instructions||'').trim().split(/(?:[.!?] +|\n)/)[0].replace(/[.!?]$/,'');
+    return [r.area,hint];
+  }
+
   const labels={double:'Mediodía y noche',daily:'Diaria',weekly:'Semanal',interval:'Quincenal',monthly:'Mensual',annual:'Anual'};
   function templates(start,stamp,uid) {
     if(!C.validDate(start))throw Error('Indica la fecha de inicio.');
@@ -82,5 +128,5 @@
     const done=events.filter(e=>e.status==='Realizado'&&e.occurrenceId.includes('/'+today+'/')).map(e=>e.occurrenceId);
     return {enabled:store.notify,repeat:store.repeat,today,tomorrow,rules,done};
   }
-  root.RTPlan={templates,state,status,counts,labels,reminder};
+  root.RTPlan={brief,templates,state,status,counts,labels,reminder};
 })(typeof window!=='undefined'?window:globalThis);

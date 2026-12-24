@@ -79,13 +79,15 @@ with zipfile.ZipFile(sys.argv[1],"w") as z: z.writestr("backup_datos.json",sys.s
     await p.click('#clPlanForm button[type=submit]');
     await p.waitForSelector('#clPlanModal',{state:'hidden'});
     await p.click('[data-cl-tab="clDaily"]');
+    assert.equal(await p.locator('#clDailyRows [data-picture="register"]').count(),1);
+    assert.equal(await p.locator('#clDailyRows .task-hint').count(),(await p.locator('#clDailyRows article').count())-1);
     for(const width of [320,360,430]){
       await p.setViewportSize({width,height:800});
       assert(await p.locator('#clDailyRows .task-line').evaluateAll(lines=>lines.length>0&&lines.every(line=>{
         const art=line.querySelector('.task-picture > span')?.getBoundingClientRect();
         const tick=line.querySelector('[data-tick]').getBoundingClientRect();
         const title=line.querySelector('strong').getBoundingClientRect();
-        return art&&art.height>=24&&art.width>=24&&art.left>=0&&art.right<=title.left&&
+        return line.getBoundingClientRect().height<=128&&art&&art.height>=24&&art.width>=24&&art.left>=0&&art.right<=title.left&&
           title.right<=tick.left&&tick.right<=innerWidth&&line.scrollWidth<=line.clientWidth+1;
       })),`Visible pictures and tick targets at ${width}px`);
     }
@@ -97,6 +99,9 @@ with zipfile.ZipFile(sys.argv[1],"w") as z: z.writestr("backup_datos.json",sys.s
     await p.click('[data-cl-tab="clDaily"]');
     const customRow=p.locator('#clDailyRows article').filter({hasText:'Con foto obligatoria'});
     await customRow.locator('[data-picture="sink"]').waitFor();
+    assert.equal(await customRow.locator('[data-complete]').isVisible(),false);
+    await customRow.locator('[data-task-open]').click();
+    assert.equal(await customRow.locator('.task-detail').isVisible(),true);
     await customRow.locator('[data-complete]').click();
     await p.locator('#clRecordPicture [data-picture="sink"]').waitFor();
     await p.click('[data-cl-close="clRecordModal"]');
@@ -105,6 +110,12 @@ with zipfile.ZipFile(sys.argv[1],"w") as z: z.writestr("backup_datos.json",sys.s
     await p.selectOption('#workerPick','Ana');
     await p.locator('#clDailyRows [data-tick]').first().click();
     await p.waitForSelector('#clDailyRows .cl-done');
+    const beforeFilter=await p.locator('#clDailyRows article').count();
+    await p.check('#clOnlyPending');
+    assert.equal(await p.locator('#clDailyRows article').count(),beforeFilter-1);
+    assert.equal(await p.locator('#clDailyRows .cl-done').count(),0);
+    await p.uncheck('#clOnlyPending');
+    assert.equal(await p.locator('#clDailyRows article').count(),beforeFilter);
     const row=p.locator('#clDailyRows article').filter({hasText:'Con foto obligatoria'});
     const [chooser]=await Promise.all([p.waitForEvent('filechooser'),row.locator('[data-tick]').click()]);
     assert.equal((await read(p,a.id)).limpieza.events.length,1);
