@@ -395,7 +395,7 @@ html, body {
 #cleaningRoot .cl-tabs .link-btn { padding:7px 4px; }
 #cleaningRoot .task-line .task-picture { --side:48px; }
 @media(max-width:355px) {
-  #cleaningRoot .task-line .task-picture { --side:40px; }
+  #cleaningRoot .task-line .task-picture { --side:46px; }
   .task-open { gap:7px; }
   #cleaningRoot .cleaning-record { padding:8px 4px 8px 7px; }
   .task-line { gap:0; }

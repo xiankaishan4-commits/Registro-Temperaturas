@@ -83,13 +83,16 @@ with zipfile.ZipFile(sys.argv[1],"w") as z: z.writestr("backup_datos.json",sys.s
     assert.equal(await p.locator('#clDailyRows .task-hint').count(),(await p.locator('#clDailyRows article').count())-1);
     for(const width of [320,360,430]){
       await p.setViewportSize({width,height:800});
-      assert(await p.locator('#clDailyRows .task-line').evaluateAll(lines=>lines.length>0&&lines.every(line=>{
+      const defects=await p.locator('#clDailyRows .task-line').evaluateAll(lines=>lines.flatMap(line=>{
         const art=line.querySelector('.task-picture > span')?.getBoundingClientRect();
         const tick=line.querySelector('[data-tick]').getBoundingClientRect();
         const title=line.querySelector('strong').getBoundingClientRect();
-        return line.getBoundingClientRect().height<=128&&art&&art.height>=24&&art.width>=24&&art.left>=0&&art.right<=title.left&&
+        const ok=line.getBoundingClientRect().height<=128&&art&&art.height>=24&&art.width>=24&&art.left>=0&&art.right<=title.left&&
           title.right<=tick.left&&tick.right<=innerWidth&&line.scrollWidth<=line.clientWidth+1;
-      })),`Visible pictures and tick targets at ${width}px`);
+        return ok?[]:[{title:line.querySelector('strong').innerText,line:line.getBoundingClientRect().toJSON(),
+          picture:art?.toJSON(),name:title.toJSON(),tick:tick.toJSON(),scroll:line.scrollWidth,client:line.clientWidth}];
+      }));
+      assert.deepEqual(defects,[],`Visible pictures and tick targets at ${width}px ${JSON.stringify(defects.slice(0,2))}`);
     }
     await p.setViewportSize({width:360,height:800});
     await p.click('[data-cl-tab="clPeriodic"]');
