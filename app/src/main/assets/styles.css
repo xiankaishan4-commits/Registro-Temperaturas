@@ -245,6 +245,15 @@ html, body {
 .history-meta { font-size: 12px; color: var(--md-on-surface-variant); margin-top: 2px; }
 .history-notes { font-size: 13px; margin-top: 6px; padding: 6px 10px; background: var(--md-surface); border-radius: 8px; }
 
+#deviceModal .m3-modal-sheet { max-height: 100%; overflow-y: auto; overscroll-behavior: contain; }
+#deviceModal .modal-footer { flex-wrap: wrap; }
+#deviceSearch { margin-bottom: 12px; }
+#btnOpenAddDevice { flex-shrink: 0; }
+@media (max-width: 500px) {
+  .equipment-heading { flex-direction: column; align-items: stretch; }
+}
+.manage-devices-list, .device-cards-grid { scroll-margin-top: 85px; }
+.manage-device-item .device-info-col, .device-status-card .device-info-col { min-width: 0; overflow-wrap: anywhere; }
 .manage-devices-list { display: flex; flex-direction: column; gap: 10px; }
 .manage-device-item {
   padding: 12px 14px; border-radius: var(--radius-sm);
@@ -289,6 +298,7 @@ html, body {
 .photo-viewer-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .photo-viewer-box img { max-width: 100%; max-height: 78vh; object-fit: contain; }
 .m3-snackbar {
+  pointer-events: none;
   position: fixed; bottom: 84px; left: 50%; transform: translateX(-50%);
   background: #2e3138; color: #ffffff; padding: 12px 20px;
   border-radius: var(--radius-full); font-size: 14px; font-weight: 600; z-index: 400;

@@ -216,10 +216,12 @@
     return new Set((await requestResult(request)).map(String));
   }
 
-  function dbPut(storeName, item) {
+  function saveDevice(item, editing) {
     return new Promise((resolve, reject) => {
-      const tx = dbInstance.transaction(storeName, 'readwrite');
-      tx.objectStore(storeName).put(item);
+      const tx = dbInstance.transaction(STORE_DEVICES, 'readwrite');
+      const table = tx.objectStore(STORE_DEVICES);
+      if (editing) table.put(item);
+      else table.add(item);
       tx.oncomplete = () => resolve(item);
       tx.onabort = tx.onerror = () => reject(tx.error || new Error('No se pudo guardar'));
     });
@@ -257,7 +259,7 @@
     const maxT = raw.maxTemp !== undefined ? Number(raw.maxTemp) : (raw.max !== undefined ? Number(raw.max) : 5);
     return {
       ...raw,
-      id: String(raw.id || 'eq-' + Date.now()),
+      id: String(raw.id || 'eq-' + shops.uid()),
       nombre: raw.nombre || raw.name || 'Equipo Frigorífico',
       tipo: raw.tipo || (maxT <= -10 ? 'CONGELACION' : 'REFRIGERACION'),
       minTemp: minT,
@@ -375,7 +377,7 @@
     return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  // Notification state contains IDs and timestamps only; photo data never leaves IndexedDB.
+  // Reminder counts use the same local 09:00/21:00 shifts as the home screen.
   function getReminderSlot(now = Date.now()) {
     const t = new Date(now);
     let start = new Date(t.getFullYear(), t.getMonth(), t.getDate(), t.getHours() >= 21 ? 21 : 9);
@@ -383,13 +385,9 @@
     return { start: start.getTime(), label: start.getHours() === 9 ? 'mañana (09:00)' : 'noche (21:00)' };
   }
 
-  function syncAndroidReminders() {
+  function syncAndroidReminders(slotStart, total, pending) {
     if (!window.ReminderBridge || typeof window.ReminderBridge.sync !== 'function') return;
-    const devices = devicesCache.filter(d => d.activo !== false).map(d => ({ id: d.id, name: d.nombre }));
-    const cutoff = Date.now() - 48 * 3600000;
-    const entries = effectiveRecords.filter(r => RecordCore.isMeasurement(r) && r.timestamp >= cutoff)
-      .map(r => ({ deviceId: r.equipoId, timestamp: r.timestamp }));
-    try { window.ReminderBridge.sync(JSON.stringify({ devices, entries })); }
+    try { window.ReminderBridge.sync(JSON.stringify({slotStart, total, pending})); }
     catch (error) { console.error('No se pudo sincronizar las notificaciones', error); }
   }
 
@@ -471,17 +469,16 @@
   }
   function renderMissedSlots() {
     const list = document.getElementById('pastMissingList');
-    const entries = missedSlots().slice(-40);
+    const entries = missedSlots().reverse();
     document.getElementById('pastMissingCount').textContent = entries.length;
-    list.textContent = '';
-    if (!entries.length) { list.innerHTML = '<div class="empty-placeholder">No hay controles anteriores pendientes.</div>'; return; }
-    for (const item of entries) {
+    devicePages(list, entries, 'No hay controles anteriores pendientes.', item => {
       const row = document.createElement('div'); row.className = 'device-status-card';
       row.innerHTML = `<div class="device-info-col"><strong>${escapeHtml(item.dev.nombre)}</strong><div class="device-meta-line">${formatDisplayDate(RecordCore.dateISO(item.start))} · ${item.key.endsWith('/09')?'09:00':'21:00'}</div></div>`;
       const btn = document.createElement('button'); btn.type='button'; btn.className='m3-btn m3-btn-outline m3-btn-sm'; btn.textContent='Revisar';
       btn.addEventListener('click', () => { switchView('view-record'); resetEntryMode(); document.getElementById('recordDeviceSelect').value=item.dev.id; document.getElementById('recordEntryMode').value='omitted'; document.getElementById('omittedDate').value=RecordCore.dateISO(item.start); document.getElementById('omittedSlot').value=item.key.endsWith('/09')?'09':'21'; toggleEntryMode(); });
-      row.appendChild(btn);list.appendChild(row);
-    }
+      row.appendChild(btn);
+      return row;
+    });
   }
   function exportFilter() {
     const from=document.getElementById('exportFromDate').value, to=document.getElementById('exportToDate').value;
@@ -623,46 +620,74 @@
       if (quick) quick.disabled = false;
     }
   }
+  function fillDeviceMenu(select, list, registration = false) {
+    if (select.inventory === list) return;
+    const old = select.value;
+    const options = document.createDocumentFragment();
+    if (!registration) options.appendChild(new Option('Todos los equipos', 'ALL'));
+    let keep = false;
+    for (const device of list) {
+      if (registration && device.activo === false) continue;
+      const label = registration
+        ? device.nombre + ' (' + device.minTemp + '°C a ' + device.maxTemp + '°C)' : device.nombre;
+      options.appendChild(new Option(label, device.id));
+      if (String(device.id) === old) keep = true;
+    }
+    select.replaceChildren(options);
+    if (keep) select.value = old;
+    select.inventory = list;
+  }
   async function refreshExportDevices(id=view('outStore').value) {
     const list=id&&id!==shops.selected().id?await shops.data(id,true):devicesCache;
     if(id!==view('outStore').value)return;
-    const select=document.getElementById('exportDeviceFilter'), old=select.value;
-    select.innerHTML='<option value="ALL">Todos los equipos</option>';
-    for(const d of list) {const o=document.createElement('option');o.value=d.id;o.textContent=d.nombre;select.appendChild(o);}
-    if([...select.options].some(o=>o.value===old)) select.value=old;
+    fillDeviceMenu(view('exportDeviceFilter'), list);
   }
   async function saveFile(blob,name,mode='save') {
     if(window.AndroidBridge) await nativeExport(blob,name,mode);
     else {const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),60000);}
   }
-  function renderAll() {
+  function renderAll(savedId) {
     document.getElementById('currentDateBadge').textContent = formatDisplayDate(getTodayISO());
     renderHomeView();
     renderRecordFormSelectors();
     historyNeedsRender = true;
     if (document.getElementById('view-history').classList.contains('active')) renderHistoryView();
-    renderManageDevicesView();
+    renderManageDevicesView(savedId);
     refreshExportDevices();
     renderMissedSlots();
-    syncAndroidReminders();
   }
 
   function renderHomeView() {
-    const slot = getReminderSlot();
-    const todayRecords = effectiveRecords.filter(r => RecordCore.isMeasurement(r) && r.timestamp >= slot.start && r.timestamp <= Date.now());
+    const now = Date.now(), slot = getReminderSlot(now);
+    // Effective records are newest first. A shared label must never mark two devices done.
+    const latestById = new Map(), legacyByName = new Map();
+    for (const r of effectiveRecords) {
+      if (!RecordCore.isMeasurement(r) || r.timestamp < slot.start || r.timestamp > now) continue;
+      const map = r.equipoId ? latestById : legacyByName;
+      const key = r.equipoId || r.equipoNombre;
+      if (!map.has(key)) map.set(key, r);
+    }
     const heading = document.getElementById('reminderSlotHeading');
     if (heading) heading.textContent = `Pendientes de revisar — turno de ${slot.label}`;
     const pendingContainer = document.getElementById('pendingDevicesList');
     const checkedContainer = document.getElementById('checkedDevicesList');
-    pendingContainer.innerHTML = '';
-    checkedContainer.innerHTML = '';
-
-    let pendingCount = 0, checkedCount = 0, alertsToday = 0;
-
-    devicesCache.filter(device => device.activo !== false).forEach(device => {
-      const recs = todayRecords.filter(r => r.equipoId === device.id || r.equipoNombre === device.nombre);
-      if (recs.length === 0) {
-        pendingCount++;
+    const pending = [], checked = [];
+    let alertsToday = 0;
+    for (const device of devicesCache) {
+      if (device.activo === false) continue;
+      const latest = latestById.get(device.id) || legacyByName.get(device.nombre);
+      if (!latest) pending.push(device);
+      else {
+        const out = RecordCore.isRecordOutOfRange(latest, device);
+        if (out) alertsToday++;
+        checked.push({device, latest, out});
+      }
+    }
+    const pendingCount = pending.length, checkedCount = checked.length;
+    const total = pendingCount + checkedCount;
+    syncAndroidReminders(slot.start, total, pendingCount);
+    devicePages(pendingContainer, pending, total ? '🎉 ¡Todos los equipos han sido revisados hoy!' :
+        'Añade un equipo en Ajustes.', device => {
         const card = document.createElement('div');
         card.className = 'device-status-card';
         card.innerHTML = `
@@ -673,12 +698,9 @@
           <button type="button" class="m3-btn m3-btn-tonal m3-btn-sm">🌡️ Registrar</button>
         `;
         card.querySelector('button').addEventListener('click', () => openRecordForDevice(device.id));
-        pendingContainer.appendChild(card);
-      } else {
-        checkedCount++;
-        const latest = recs[0];
-        const out = RecordCore.isRecordOutOfRange(latest, device);
-        if (out) alertsToday++;
+        return card;
+    });
+    devicePages(checkedContainer, checked, 'Aún no se ha registrado ningún equipo hoy.', ({device, latest, out}) => {
         const card = document.createElement('div');
         card.className = 'device-status-card' + (out ? ' card-alert-border' : '');
         card.innerHTML = `
@@ -689,14 +711,9 @@
           <div class="temp-display-badge ${out ? 'temp-alert' : 'temp-ok'}">${latest.temperatura.toFixed(1)} °C</div>
         `;
         card.addEventListener('click', () => openRecordForDevice(device.id));
-        checkedContainer.appendChild(card);
-      }
+        return card;
     });
 
-    if (!pendingCount) pendingContainer.innerHTML = `<div class="empty-placeholder">🎉 ¡Todos los equipos han sido revisados hoy!</div>`;
-    if (!checkedCount) checkedContainer.innerHTML = `<div class="empty-placeholder">Aún no se ha registrado ningún equipo hoy.</div>`;
-
-    const total = devicesCache.filter(device => device.activo !== false).length;
     document.getElementById('kpiTotalDevices').textContent = total;
     document.getElementById('kpiPendingToday').textContent = pendingCount;
     document.getElementById('kpiCheckedToday').textContent = checkedCount;
@@ -713,27 +730,8 @@
   }
 
   function renderRecordFormSelectors() {
-    const recSelect = document.getElementById('recordDeviceSelect');
-    const histSelect = document.getElementById('historyFilterDevice');
-    const curRec = recSelect.value, curHist = histSelect.value;
-
-    recSelect.innerHTML = '';
-    devicesCache.filter(d => d.activo !== false).forEach(d => {
-      const opt = document.createElement('option');
-      opt.value = d.id;
-      opt.textContent = `${d.nombre} (${d.minTemp}°C a ${d.maxTemp}°C)`;
-      recSelect.appendChild(opt);
-    });
-    if (curRec && devicesCache.some(d => d.id === curRec)) recSelect.value = curRec;
-
-    histSelect.innerHTML = '<option value="ALL">Todos los equipos</option>';
-    devicesCache.forEach(d => {
-      const opt = document.createElement('option');
-      opt.value = d.id;
-      opt.textContent = d.nombre;
-      histSelect.appendChild(opt);
-    });
-    if ([...histSelect.options].some(option => option.value === curHist)) histSelect.value = curHist;
+    fillDeviceMenu(view('recordDeviceSelect'), devicesCache, true);
+    fillDeviceMenu(view('historyFilterDevice'), devicesCache);
     updateSelectedDeviceRangeBanner();
   }
 
@@ -793,7 +791,9 @@
     const devFilter = document.getElementById('historyFilterDevice').value;
     const dateFilter = document.getElementById('historyFilterDate').value;
     const listEl = document.getElementById('historyRecordsList');
-    const deviceFor = rec => devicesCache.find(d => d.id === rec.equipoId || d.nombre === rec.equipoNombre);
+    const byId = new Map(devicesCache.map(d => [d.id, d]));
+    const byName = new Map(devicesCache.map(d => [d.nombre, d]));
+    const deviceFor = rec => byId.get(rec.equipoId) || byName.get(rec.equipoNombre);
     const filtered = effectiveRecords.filter(rec => {
       if (devFilter && devFilter !== 'ALL' && rec.equipoId !== devFilter) return false;
       if (dateFilter && rec.fecha !== dateFilter) return false;
@@ -886,10 +886,52 @@
     listEl.appendChild(fragment);
   }
 
-  function renderManageDevicesView() {
+  // Keep the number of live cards small without truncating the inventory.
+  const devicePageSize = 40;
+  function devicePages(container, items, empty, makeRow, focusIndex = 0) {
+    function show(first) {
+      const fragment = document.createDocumentFragment();
+      const end = Math.min(first + devicePageSize, items.length);
+      for (let i = first; i < end; i++) fragment.appendChild(makeRow(items[i]));
+      if (!items.length) {
+        const message = document.createElement('div');
+        message.className = 'empty-placeholder';
+        message.textContent = empty;
+        fragment.appendChild(message);
+      } else if (items.length > devicePageSize) {
+        const pager = document.createElement('div');
+        pager.className = 'history-pager';
+        const button = (label, offset) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'm3-btn m3-btn-outline m3-btn-sm';
+          btn.textContent = label;
+          btn.disabled = offset < 0 || offset >= items.length;
+          btn.onclick = () => {
+            show(offset);
+            container.scrollIntoView({block:'start'});
+          };
+          return btn;
+        };
+        pager.append(button('Anterior', first - devicePageSize),
+          (first + 1) + '–' + end + ' de ' + items.length, button('Siguiente', end));
+        fragment.appendChild(pager);
+      }
+      container.replaceChildren(fragment);
+    }
+    show(Math.floor(Math.max(0, focusIndex) / devicePageSize) * devicePageSize);
+  }
+
+  function renderManageDevicesView(savedId) {
     const container = document.getElementById('manageDevicesList');
-    container.innerHTML = '';
-    devicesCache.forEach(dev => {
+    const search = view('deviceSearch');
+    search.classList.toggle('hidden', devicesCache.length <= devicePageSize && !search.value);
+    const query = search.value.trim().toLocaleLowerCase('es');
+    const matches = query ? devicesCache.filter(d =>
+      (d.nombre + ' ' + d.ubicacion).toLocaleLowerCase('es').includes(query)) : devicesCache;
+    view('deviceCount').textContent = (query ? matches.length + ' de ' : '') +
+      devicesCache.length + (devicesCache.length === 1 ? ' equipo' : ' equipos');
+    devicePages(container, matches, query ? 'No hay coincidencias.' : 'Añade el primer equipo.', dev => {
       const row = document.createElement('div');
       row.className = 'manage-device-item';
       row.innerHTML = `
@@ -912,8 +954,8 @@
           showSnackbar('Equipo eliminado');
         }
       });
-      container.appendChild(row);
-    });
+      return row;
+    }, savedId ? matches.findIndex(d => d.id === savedId) : 0);
   }
 
   function switchView(targetId) {
@@ -933,6 +975,7 @@
   }
 
   function openDeviceModal(device = null) {
+    view('m3Snackbar').classList.add('hidden');
     document.getElementById('deviceModalTitle').textContent = device ? 'Editar Equipo' : 'Añadir Equipo';
     document.getElementById('deviceIdInput').value = device ? device.id : '';
     document.getElementById('deviceNameInput').value = device ? device.nombre : '';
@@ -948,6 +991,7 @@
     document.getElementById('deviceOrderInput').value = device && device.orden != null ? device.orden : '';
     document.getElementById('deviceActiveInput').checked = !device || device.activo !== false;
     document.getElementById('deviceModal').classList.remove('hidden');
+    document.querySelector('#deviceModal .m3-modal-sheet').scrollTop = 0;
   }
 
   // Motor ZIP nativo JS
@@ -1095,7 +1139,7 @@
   function assertBackupShape(data) {
     if (!data || typeof data !== 'object') throw new Error('El contenido JSON no es válido');
     const ds = data.equipos || data.devices, rs = data.registros || data.records;
-    if (!Array.isArray(ds) || !Array.isArray(rs) || ds.length > 10000 || rs.length > 40000) throw new Error('Datos incompletos o límites de seguridad excedidos');
+    if (!Array.isArray(ds) || !Array.isArray(rs) || rs.length > 40000) throw new Error('Datos incompletos o límites de seguridad excedidos');
     for (const d of ds) if (!d || !d.id || !(d.nombre || d.name) || !Number.isFinite(Number(d.minTemp ?? d.min)) ||
       !Number.isFinite(Number(d.maxTemp ?? d.max))) throw new Error('Equipo inválido en copia');
     for (const r of rs) if (!r || !r.id || (r.registroTipo !== 'omitted' && !Number.isFinite(Number(r.temperatura ?? r.temp))) || !(r.equipoId || r.deviceId))
@@ -1331,35 +1375,43 @@
       });
     }
 
+    view('deviceSearch').addEventListener('input', () => renderManageDevicesView());
     document.getElementById('btnOpenAddDevice').addEventListener('click', () => openDeviceModal(null));
     document.getElementById('btnCloseDeviceModal').addEventListener('click', () => document.getElementById('deviceModal').classList.add('hidden'));
     document.getElementById('btnCancelDeviceModal').addEventListener('click', () => document.getElementById('deviceModal').classList.add('hidden'));
     // Category is descriptive only. It never supplies or changes device limits.
+    const saveButton = document.querySelector('#deviceForm button[type=submit]');
     document.getElementById('deviceForm').addEventListener('submit', async e => {
       e.preventDefault();
+      if (saveButton.disabled) return;
       const minTemp=RecordCore.parseTemperature(document.getElementById('deviceMinTempInput').value);
       const maxTemp=RecordCore.parseTemperature(document.getElementById('deviceMaxTempInput').value);
       const name=document.getElementById('deviceNameInput').value.trim();
       if(!name || !Number.isFinite(minTemp) || !Number.isFinite(maxTemp) || minTemp > maxTemp)
         return showSnackbar('Indica nombre y límites válidos: mínima menor o igual que máxima.');
+      const editingId = view('deviceIdInput').value;
+      const previous = devicesCache.find(d => d.id === editingId);
+      if (editingId && !previous) return showSnackbar('No se encuentra el equipo. Vuelve a abrir la lista.');
+      saveButton.disabled = true;
       try {
-        await dbPut(STORE_DEVICES, {
-          storeId:shops.selected().id,
-          ...(devicesCache.find(d => d.id === document.getElementById('deviceIdInput').value) || {}),
-          id: document.getElementById('deviceIdInput').value || ('eq-' + Date.now()),
+        const id = editingId || 'eq-' + Date.now() + '-' + shops.uid();
+        await saveDevice({
+          ...previous, storeId:shops.selected().id, id,
           nombre: name,
           tipo: document.getElementById('deviceTypeSelect').value,
           minTemp, maxTemp,
           ubicacion: document.getElementById('deviceLocationInput').value.trim(),
           orden: document.getElementById('deviceOrderInput').value.trim() ? Number(document.getElementById('deviceOrderInput').value) : null,
           activo: document.getElementById('deviceActiveInput').checked,
-          createdAt: (devicesCache.find(d=>d.id===document.getElementById('deviceIdInput').value)||{}).createdAt||Date.now()
-        });
+          createdAt: previous?.createdAt || Date.now()
+        }, !!editingId);
         await loadDevices();
-        renderAll();
+        view('deviceSearch').value = '';
+        renderAll(id);
         document.getElementById('deviceModal').classList.add('hidden');
         showSnackbar('Equipo guardado');
       } catch (error) { showSnackbar('No se pudo guardar el equipo: ' + error.message); }
+      finally { saveButton.disabled = false; }
     });
 
     document.getElementById('btnClosePhotoViewer').addEventListener('click', () => document.getElementById('photoViewerModal').classList.add('hidden'));

@@ -16,7 +16,7 @@ spec.loader.exec_module(beta)
 class BetaPublishingTest(unittest.TestCase):
     def test_prerelease_keeps_stable_and_verifies_actual_download(self):
         with tempfile.TemporaryDirectory() as directory:
-            version = '1.8.0-beta-tiendas.3'
+            version = '1.8.0-beta-tiendas.4'
             tag = 'v' + version
             name = 'Temperaturas_BETA_' + tag + '.apk'
             apk = Path(directory, name)

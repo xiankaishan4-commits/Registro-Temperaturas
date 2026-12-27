@@ -62,6 +62,75 @@ async function exportZip(page) {
   const file = path.join(os.tmpdir(),`rt-test-${process.pid}-${Date.now()}.zip`);
   await (await download).saveAs(file); return file;
 }
+
+async function checkLargeInventory(browser, base) {
+  const page = await browser.newPage({viewport:{width:360,height:580}});
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('dialog', d => d.accept());
+  await page.addInitScript(() => {
+    window.ReminderBridge = {sync: json => window.temperatureSnapshot = JSON.parse(json)};
+  });
+  await page.clock.setFixedTime(new Date('2026-12-24T11:00:00Z'));
+  await page.goto(base+'/index.html');
+  await waitFor(page, () => window.temperatureSnapshot?.total === 0);
+  await nav(page, 'devices');
+  const equipos = Array.from({length:10001}, (_,i) => ({
+    id:'unit-'+String(i).padStart(5,'0'), nombre:'Equipo '+i, minTemp:0, maxTemp:5, activo:true
+  }));
+  const file = {name:'muchos.json',mimeType:'application/json',
+    buffer:Buffer.from(JSON.stringify({equipos,registros:[]}))};
+  await page.locator('#importZipInput').setInputFiles(file);
+  await waitFor(page, () => window.temperatureSnapshot?.total === 10001);
+  assert.equal(await page.locator('#manageDevicesList .manage-device-item').count(),40);
+  await page.locator('#manageDevicesList button').filter({hasText:'Siguiente'}).click();
+  assert.match(await page.locator('.manage-device-item').first().textContent(),/Equipo 40\b/);
+  await page.locator('#deviceSearch').fill('equipo 10000');
+  assert.equal(await page.locator('.manage-device-item').count(),1);
+  // A fixed clock exercises two creations in the same millisecond.
+  const key = await addDevice(page, 'AHT extra','CONGELACION','-24','-18');
+  await addDevice(page, 'AHT extra','CONGELACION','-22','-16');
+  const sameName = (await readDB(page)).devices.filter(d => d.nombre === 'AHT extra');
+  assert.equal(sameName.length,2);
+  const second = sameName.find(d => d.id !== key).id;
+  await page.reload();
+  await waitFor(page, () => window.temperatureSnapshot?.total === 10003);
+  assert.equal(await page.locator('#recordDeviceSelect').evaluate(el=>el.options.length),10003);
+  await nav(page, 'record');
+  await page.locator('#recordDeviceSelect').selectOption(key);
+  await page.locator('#recordTempInput').fill('-19.2');
+  await page.locator('#recordEmployeeInput').fill('Ana');
+  await attachPhoto(page);
+  await save(page,1);
+  const state = await page.evaluate(() => window.temperatureSnapshot);
+  assert.equal(state.total,10003);
+  assert.equal(state.pending,10002);
+  assert.ok(state.slotStart > 0 && JSON.stringify(state).length < 100);
+  assert.equal(await page.locator('#kpiCheckedToday').textContent(),'1');
+  assert.equal(await page.locator('#kpiPendingToday').textContent(),'10002');
+  assert.equal(await page.locator('#pendingDevicesList .device-status-card').count(),40);
+  const zip = await exportZip(page);
+  await page.close();
+  const copy = await browser.newPage();
+  copy.on('pageerror', e => errors.push(e.message));
+  copy.on('dialog', d => d.accept());
+  await copy.goto(base+'/index.html');
+  await waitFor(copy, () => !document.getElementById('navCleaning').disabled);
+  await nav(copy,'devices');
+  await copy.locator('#importZipInput').setInputFiles(zip);
+  await waitFor(copy, () => document.querySelector('#backupStatusText').textContent.includes('Importación completada'));
+  const restored = await readDB(copy);
+  assert.equal(restored.devices.length,10003);
+  assert.equal(restored.devices.find(d=>d.id===key).maxTemp,-18);
+  assert.equal(restored.devices.find(d=>d.id===second).maxTemp,-16);
+  assert.equal(restored.records[0].equipoId,key);
+  assert.ok(restored.records[0].foto.startsWith('data:image/'));
+  assert.deepEqual(errors,[]);
+  fs.unlinkSync(zip);
+  await copy.close();
+  console.log('10,003 devices: JSON, paging, search, same-time adds, reload, photo, reminder counts and ZIP restore passed');
+}
+
 (async()=>{
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const base=`http://127.0.0.1:${server.address().port}`;
@@ -71,6 +140,7 @@ async function exportZip(page) {
   const page=await context.newPage(); const errors=[]; page.on('pageerror',e=>errors.push(e.message));
   page.on('dialog',d=>d.accept());
   try {
+    await checkLargeInventory(browser,base);
     await page.goto(base+'/seed');
     // Existing v1.5 DB plus an older separate DB with Blob photographs.
     await page.evaluate(async(photo64)=>{

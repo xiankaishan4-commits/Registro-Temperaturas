@@ -51,6 +51,9 @@ def main():
 
 Aplicación de prueba independiente para Android 10 o posterior. Se instala junto a la aplicación oficial y conserva los datos en su propio espacio. No desinstales la aplicación oficial.
 
+- En Ajustes puedes añadir equipos sin un cupo fijo por tienda. Cada equipo mantiene sus propios límites. La capacidad práctica depende del teléfono y del espacio libre.
+- A partir de 41 equipos, busca por nombre o ubicación en Ajustes. Las listas de equipos y los controles pendientes se muestran por páginas, sin ocultar el resto.
+- Los avisos ya no se interrumpen al superar 1.000 equipos. Se admiten copias con más de 10.000 equipos, manteniendo las comprobaciones del archivo y de los registros.
 - En Hoy, cada fila muestra una imagen, una indicación breve y la hora límite. Toca la imagen o el nombre para ver el método, el producto o anotar una incidencia. La casilla de la derecha guarda el trabajo. Activa «Solo pendientes» para ocultar lo terminado.
 - Cada tarea de limpieza lleva una ilustración en Hoy, Periódicas, Historial y Plan. Las 31 tareas de la plantilla se reconocen automáticamente, también si ya estaban activadas.
 - En Plan puedes elegir entre 36 imágenes al añadir o modificar una tarea. Se incluyen en el APK y funcionan sin conexión. Las fotos reales de limpieza se guardan por separado.

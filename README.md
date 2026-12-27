@@ -2,6 +2,12 @@
 
 Rama de prueba `beta/tiendas-limpieza` para Android 10 o superior. La aplicación `com.shanfoodsgroup.temperaturas.beta` tiene su propio almacenamiento, proveedor de archivos, avisos y canal de actualizaciones. Conserva instalada la aplicación oficial. Usa el APK de la publicación preliminar correspondiente a esta rama. Las actualizaciones posteriores se buscan en **Ajustes → Buscar actualizaciones** y se instalan con confirmación de Android.
 
+## Equipos por tienda
+
+- En Ajustes puedes añadir equipos sin un cupo fijo por tienda. Cada equipo mantiene sus propios límites. La capacidad práctica depende del teléfono y del espacio libre.
+- A partir de 41 equipos, busca por nombre o ubicación en Ajustes. Las listas de equipos y los controles pendientes se muestran por páginas, sin ocultar el resto.
+- Los avisos ya no se interrumpen al superar 1.000 equipos. Se admiten copias con más de 10.000 equipos, manteniendo las comprobaciones del archivo y de los registros.
+
 ## Primera prueba
 
 1. Guarda una copia ZIP en la aplicación oficial. Importa una copia en BETA desde **Ajustes → Restaurar copia ZIP / JSON**. Una copia anterior sin tiendas se incorpora a la tienda activa. Un ZIP de BETA contiene todas las tiendas y sus fotos. Custódialo como información privada. Evita importar un ZIP de BETA en la aplicación oficial.
