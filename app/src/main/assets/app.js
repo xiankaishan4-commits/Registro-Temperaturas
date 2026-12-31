@@ -3,11 +3,26 @@
 
   const DB_NAME = 'ShanTemperaturasDB';
   const LEGACY_DB_NAME = 'shanfood_temperaturas_offline';
-  const STORE_DEVICES = 'equipos';
-  const STORE_RECORDS = 'registros';
-  const CLEANING_STORES = ['limpiezaPlanes', 'limpiezaEventos'];
+  let STORE_DEVICES = 'equipos';
+  let STORE_RECORDS = 'registros';
+  let CLEANING_STORES = ['limpiezaPlanes', 'limpiezaEventos'];
 
+  const shops = window.RTStores;
   let dbInstance = null;
+  let reviewStore = 'revisiones';
+  function scopeStore() {
+    const [ds,rs,ps,es,vs] = shops.names(shops.selected());
+    STORE_DEVICES=ds; STORE_RECORDS=rs; CLEANING_STORES=[ps,es]; reviewStore=vs;
+    companyName=shops.selected().company;
+    renderCompanyName();
+  }
+  async function ensureStores(names) {
+    if (names.every(n=>dbInstance.objectStoreNames.contains(n))) return;
+    dbInstance.close();
+    await initDatabase(names);
+  }
+  const storeStamp = () => ({storeId:shops.selected().id,storeSnapshot:shops.profile()});
+
   let devicesCache = [];
   let recordsCache = [];
   let effectiveRecords = [];
@@ -43,7 +58,7 @@
   function renderCompanyName() {
     document.getElementById('companyNameDisplay').textContent = displayCompanyName();
     document.getElementById('companyNameInput').value = companyName;
-    document.title = displayCompanyName() + ' — Registro de Temperaturas';
+    document.title = displayCompanyName() + ' — Temperaturas BETA';
   }
 
   function saveCompanyName(value) {
@@ -90,20 +105,20 @@
 
   // Use a fixed database for the modern UI, not the first unrelated IndexedDB
   // reported by indexedDB.databases(). Keep the original Android DB untouched.
-  async function initDatabase() {
+  async function initDatabase(names = [STORE_DEVICES,STORE_RECORDS,...CLEANING_STORES,reviewStore,shops.DIRECTORY]) {
     return new Promise((resolve, reject) => {
       const open = indexedDB.open(DB_NAME);
       open.onerror = () => reject(open.error);
       open.onblocked = () => reject(new Error('Cierra las otras ventanas antes de actualizar los datos.'));
       open.onsuccess = () => {
         const current = open.result;
-        const needsStores = [STORE_DEVICES, STORE_RECORDS, ...CLEANING_STORES].some(name => !current.objectStoreNames.contains(name));
+        const needsStores = names.some(name => !current.objectStoreNames.contains(name));
         if (!needsStores) { dbInstance = current; return resolve(current); }
         const nextVersion = current.version + 1;
         current.close();
         const upgrade = indexedDB.open(DB_NAME, nextVersion);
         upgrade.onupgradeneeded = () => {
-          for (const name of [STORE_DEVICES, STORE_RECORDS, ...CLEANING_STORES]) {
+          for (const name of names) {
             if (!upgrade.result.objectStoreNames.contains(name)) upgrade.result.createObjectStore(name, { keyPath: 'id' });
           }
         };
@@ -201,16 +216,20 @@
     return new Set((await requestResult(request)).map(String));
   }
 
-  function dbPut(storeName, item) {
+  function saveDevice(item, editing) {
     return new Promise((resolve, reject) => {
-      const tx = dbInstance.transaction(storeName, 'readwrite');
-      tx.objectStore(storeName).put(item);
+      const tx = dbInstance.transaction(STORE_DEVICES, 'readwrite');
+      const table = tx.objectStore(STORE_DEVICES);
+      if (editing) table.put(item);
+      else table.add(item);
       tx.oncomplete = () => resolve(item);
       tx.onabort = tx.onerror = () => reject(tx.error || new Error('No se pudo guardar'));
     });
   }
 
   function dbAddRecord(item) {
+    const prior=item.supersedesId && recordsById.get(item.supersedesId);
+    item={...item,...storeStamp(),storeSnapshot:prior?.storeSnapshot||shops.profile()};
     return new Promise((resolve, reject) => {
       const tx = dbInstance.transaction(STORE_RECORDS, 'readwrite');
       // add rejects a duplicate ID instead of ever replacing history.
@@ -240,7 +259,7 @@
     const maxT = raw.maxTemp !== undefined ? Number(raw.maxTemp) : (raw.max !== undefined ? Number(raw.max) : 5);
     return {
       ...raw,
-      id: String(raw.id || 'eq-' + Date.now()),
+      id: String(raw.id || 'eq-' + shops.uid()),
       nombre: raw.nombre || raw.name || 'Equipo Frigorífico',
       tipo: raw.tipo || (maxT <= -10 ? 'CONGELACION' : 'REFRIGERACION'),
       minTemp: minT,
@@ -358,7 +377,7 @@
     return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  // Notification state contains IDs and timestamps only; photo data never leaves IndexedDB.
+  // Reminder counts use the same local 09:00/21:00 shifts as the home screen.
   function getReminderSlot(now = Date.now()) {
     const t = new Date(now);
     let start = new Date(t.getFullYear(), t.getMonth(), t.getDate(), t.getHours() >= 21 ? 21 : 9);
@@ -366,13 +385,9 @@
     return { start: start.getTime(), label: start.getHours() === 9 ? 'mañana (09:00)' : 'noche (21:00)' };
   }
 
-  function syncAndroidReminders() {
+  function syncAndroidReminders(slotStart, total, pending) {
     if (!window.ReminderBridge || typeof window.ReminderBridge.sync !== 'function') return;
-    const devices = devicesCache.filter(d => d.activo !== false).map(d => ({ id: d.id, name: d.nombre }));
-    const cutoff = Date.now() - 48 * 3600000;
-    const entries = effectiveRecords.filter(r => RecordCore.isMeasurement(r) && r.timestamp >= cutoff)
-      .map(r => ({ deviceId: r.equipoId, timestamp: r.timestamp }));
-    try { window.ReminderBridge.sync(JSON.stringify({ devices, entries })); }
+    try { window.ReminderBridge.sync(JSON.stringify({slotStart, total, pending})); }
     catch (error) { console.error('No se pudo sincronizar las notificaciones', error); }
   }
 
@@ -421,7 +436,7 @@
   }
   function missedSlots(days = 7) {
     // Avoid retrospectively inventing missed controls before first app update.
-    const since = Number(localStorage.getItem('rt_monitoring_since_v2')) || Date.now();
+    const since = shops.selected().since;
     const now = Date.now(), result = [];
     const anchor = new Date(); anchor.setHours(0,0,0,0);
     const firstDay = new Date(anchor);
@@ -454,38 +469,75 @@
   }
   function renderMissedSlots() {
     const list = document.getElementById('pastMissingList');
-    const entries = missedSlots().slice(-40);
+    const entries = missedSlots().reverse();
     document.getElementById('pastMissingCount').textContent = entries.length;
-    list.textContent = '';
-    if (!entries.length) { list.innerHTML = '<div class="empty-placeholder">No hay controles anteriores pendientes.</div>'; return; }
-    for (const item of entries) {
+    devicePages(list, entries, 'No hay controles anteriores pendientes.', item => {
       const row = document.createElement('div'); row.className = 'device-status-card';
       row.innerHTML = `<div class="device-info-col"><strong>${escapeHtml(item.dev.nombre)}</strong><div class="device-meta-line">${formatDisplayDate(RecordCore.dateISO(item.start))} · ${item.key.endsWith('/09')?'09:00':'21:00'}</div></div>`;
       const btn = document.createElement('button'); btn.type='button'; btn.className='m3-btn m3-btn-outline m3-btn-sm'; btn.textContent='Revisar';
       btn.addEventListener('click', () => { switchView('view-record'); resetEntryMode(); document.getElementById('recordDeviceSelect').value=item.dev.id; document.getElementById('recordEntryMode').value='omitted'; document.getElementById('omittedDate').value=RecordCore.dateISO(item.start); document.getElementById('omittedSlot').value=item.key.endsWith('/09')?'09':'21'; toggleEntryMode(); });
-      row.appendChild(btn);list.appendChild(row);
-    }
+      row.appendChild(btn);
+      return row;
+    });
   }
   function exportFilter() {
     const from=document.getElementById('exportFromDate').value, to=document.getElementById('exportToDate').value;
     if (from && to && from > to) throw new Error('La fecha inicial es posterior a la final');
-    return {deviceId:document.getElementById('exportDeviceFilter').value, from, to};
+    return {deviceId:view('exportDeviceFilter').value, from, to, storeId:view('outStore').value,
+      photos:view('outPhotos').checked,mode:view('outMode').value};
   }
-  function reportRows(filter = exportFilter()) { return RecordCore.exportRows(recordsCache, devicesCache, filter); }
+  const view=id=>document.getElementById(id);
+  async function reportSource(filter){
+    const same=!filter.storeId||filter.storeId===shops.selected().id;
+    const source=same?{store:shops.selected(),equipos:devicesCache,registros:recordsCache}:await shops.data(filter.storeId);
+    const rows=RecordCore.exportRows(source.registros,source.equipos,filter);
+    if(filter.photos===false)for(const r of rows)r.foto=null;
+    return {rows,devices:source.equipos,store:source.store};
+  }
+  async function exportCleaning(kind){
+    const status=view('shopOutStatus');
+    view('shopExcel').disabled=view('shopPDF').disabled=true;
+    try{
+      const opt=exportFilter();
+      status.textContent='Preparando el informe…';
+      const source=await shops.data(opt.storeId,'cleaning');
+      const m=RTMonthly.model(source,opt);
+      await loadExportTools(kind);
+      const bytes=await RTMonthly[kind](m);
+      const ext=kind==='excel'?'xlsx':'pdf';
+      const type=ext==='pdf'?'application/pdf':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      await saveFile(new Blob([bytes],{type}),'Limpieza_'+m.from+'_a_'+m.to+'_'+Date.now()+'.'+ext,opt.mode);
+      status.textContent=m.months.length+' mes(es) · '+m.rows.length+' controles previstos · '+(opt.mode==='share'?'Elige con quién compartir.':'Elige dónde guardarlo.');
+    }catch(e){status.textContent='No se pudo exportar. '+e.message;showSnackbar(status.textContent);}
+    finally{view('shopExcel').disabled=view('shopPDF').disabled=false;}
+  }
+  function bindOutput(){
+    view('outKind').onchange=()=>{
+      const clean=view('outKind').value==='clean';
+      for(const node of document.querySelectorAll('.reports-pdf-card,.reports-excel-card,.reports-csv-card,.report-note'))node.classList.toggle('hidden',clean);
+      view('exportDeviceFilter').closest('.m3-field').classList.toggle('hidden',clean);
+      view('cleanOutputs').classList.toggle('hidden',!clean);
+    };
+    view('shopExcel').onclick=()=>exportCleaning('excel');
+    view('shopPDF').onclick=()=>exportCleaning('pdf');
+    view('outKind').onchange();
+  }
+
+
   async function exportExcelReport() {
     const button=document.getElementById('btnExportExcel');
     if(button.disabled)return;
     button.disabled=true;
     try {
       const filter=exportFilter();
-      const rows=reportRows(filter);
+      const {rows,devices,store}=await reportSource(filter);
       if(!rows.length&&(!filter.from||!filter.to))return showSnackbar('Sin registros: selecciona Desde / Hasta.');
       const dates=rows.map(r=>r.fecha).filter(d=>/^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
       const from=filter.from||dates[0],to=filter.to||dates[dates.length-1];
       await loadExportTools('excel');
-      const bytes=await RTExcel.build(rows,devicesCache,{from,to,deviceId:filter.deviceId,company:displayCompanyName()});
+      const bytes=await RTExcel.build(rows,devices,{from,to,deviceId:filter.deviceId,photos:filter.photos,store,company:RTMonthly.identity(rows[0]?.storeSnapshot||store)});
       const blob=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
-      await saveFile(blob,'Registro_Temperaturas_'+from+'_a_'+to+'.xlsx');
+      await saveFile(blob,'Registro_Temperaturas_'+from+'_a_'+to+'.xlsx',filter.mode);
       showSnackbar('Excel creado: resúmenes mensuales y detalles de las fechas elegidas.');
     }catch(e){showSnackbar('Error Excel: '+e.message);}
     finally{button.disabled=false;}
@@ -511,10 +563,10 @@
   }
   async function exportCSVReport() {
     try {
-      const rows = reportRows();
+      const filter=exportFilter();const {rows}=await reportSource(filter);
       if (!rows.length) return showSnackbar('No hay registros en el periodo seleccionado');
       const blob = new Blob([RecordCore.csv(rows)], {type:'text/csv;charset=utf-8'});
-      await saveFile(blob, `Registro_Temperaturas_${getTodayISO()}.csv`);
+      await saveFile(blob, `Registro_Temperaturas_${getTodayISO()}.csv`,filter.mode);
       showSnackbar('Selecciona dónde guardar el CSV para Excel.');
     } catch(e) { showSnackbar('Error CSV: ' + e.message); }
   }
@@ -528,62 +580,114 @@
     if (quick) quick.disabled = true;
     try {
       const filter = filterOverride || exportFilter();
-      const rows = reportRows(filter);
+      const {rows,devices,store}=await reportSource(filter);
       if (!rows.length) return showSnackbar('No hay controles registrados para el periodo seleccionado.');
-      if (!window.AndroidBridge || typeof window.AndroidBridge.begin !== 'function') {
-        return showSnackbar('Para crear el informe PDF con fotografías usa la aplicación Android.');
+      const selectedDevice = devices.find(d => String(d.id) === String(filter.deviceId));
+      const options = {store,company:store.company, equipoNombre:selectedDevice ? selectedDevice.nombre : 'Todos los equipos'};
+      const {parts, name} = RTReports.plan(rows, filter);
+      const status = document.getElementById('pdfProgress');
+      status.textContent = 'Preparando ' + rows.length + ' controles…';
+      await loadExportScript('cleaning-vendor/pdf-lib.min.js');
+      // Keep just one PDF in JS. On Android each completed part goes straight
+      // to the private export stream. Only finish() opens a single save dialog.
+      async function* reports() {
+        const archive = parts.length > 1 ? zipWriter() : null;
+        for (const part of parts) {
+          const data = await RTReports.render(part, options, count => {
+            status.textContent = 'PDF ' + part.number + ' de ' + parts.length + ' · ' + count + ' de ' + part.rows.length + ' controles';
+          });
+          yield new Blob(archive ? archive.add({name:part.name,data}) : [data]);
+        }
+        if (archive) yield new Blob(archive.finish());
       }
-      const selectedDevice = devicesCache.find(d => String(d.id) === String(filter.deviceId));
-      const entries = RTReports.packageReport(rows, {...filter, company:displayCompanyName(), equipoNombre:selectedDevice ? selectedDevice.nombre : 'Todos los equipos'});
-      const packageZip = createStoredZip(entries);
-      // Archivo temporal privado para el motor PDF nativo. No se muestra ni se exporta al usuario.
-      await nativeExport(packageZip, 'informe_interno.zip', 'pdfReport');
-      showSnackbar('Generando el PDF con fotografías. Selecciona dónde guardarlo.');
-    } catch(e) { showSnackbar('Error al crear el informe PDF: ' + e.message); }
+      if (window.AndroidBridge) await nativeExport(reports(), name,filter.mode||'save');
+      else {
+        const blobs = [];
+        for await (const blob of reports()) blobs.push(blob);
+        await saveFile(new Blob(blobs, {type:parts.length > 1 ? 'application/zip' : 'application/pdf'}), name);
+      }
+      const message = (parts.length > 1 ? parts.length + ' PDF en un ZIP' : 'PDF preparado') + ' · ' + rows.length + ' controles. '+(filter.mode==='share'?'Selecciona cómo compartir.':'Selecciona dónde guardar el archivo.');
+      status.textContent = message;
+      showSnackbar(message);
+    } catch(e) {
+      const message = 'Error al crear el informe PDF: ' + e.message;
+      document.getElementById('pdfProgress').textContent = message;
+      showSnackbar(message);
+    }
     finally {
       pdfExportBusy = false;
       if (btn) btn.disabled = false;
       if (quick) quick.disabled = false;
     }
   }
-  function refreshExportDevices() {
-    const select=document.getElementById('exportDeviceFilter'), old=select.value;
-    select.innerHTML='<option value="ALL">Todos los equipos</option>';
-    for(const d of devicesCache) {const o=document.createElement('option');o.value=d.id;o.textContent=d.nombre;select.appendChild(o);}
-    if([...select.options].some(o=>o.value===old)) select.value=old;
+  function fillDeviceMenu(select, list, registration = false) {
+    if (select.inventory === list) return;
+    const old = select.value;
+    const options = document.createDocumentFragment();
+    if (!registration) options.appendChild(new Option('Todos los equipos', 'ALL'));
+    let keep = false;
+    for (const device of list) {
+      if (registration && device.activo === false) continue;
+      const label = registration
+        ? device.nombre + ' (' + device.minTemp + '°C a ' + device.maxTemp + '°C)' : device.nombre;
+      options.appendChild(new Option(label, device.id));
+      if (String(device.id) === old) keep = true;
+    }
+    select.replaceChildren(options);
+    if (keep) select.value = old;
+    select.inventory = list;
   }
-  async function saveFile(blob,name) {
-    if(window.AndroidBridge) await nativeExport(blob,name,'save');
+  async function refreshExportDevices(id=view('outStore').value) {
+    const list=id&&id!==shops.selected().id?await shops.data(id,true):devicesCache;
+    if(id!==view('outStore').value)return;
+    fillDeviceMenu(view('exportDeviceFilter'), list);
+  }
+  async function saveFile(blob,name,mode='save') {
+    if(window.AndroidBridge) await nativeExport(blob,name,mode);
     else {const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),60000);}
   }
-  function renderAll() {
+  function renderAll(savedId) {
     document.getElementById('currentDateBadge').textContent = formatDisplayDate(getTodayISO());
     renderHomeView();
     renderRecordFormSelectors();
     historyNeedsRender = true;
     if (document.getElementById('view-history').classList.contains('active')) renderHistoryView();
-    renderManageDevicesView();
+    renderManageDevicesView(savedId);
     refreshExportDevices();
     renderMissedSlots();
-    syncAndroidReminders();
   }
 
   function renderHomeView() {
-    const slot = getReminderSlot();
-    const todayRecords = effectiveRecords.filter(r => RecordCore.isMeasurement(r) && r.timestamp >= slot.start && r.timestamp <= Date.now());
+    const now = Date.now(), slot = getReminderSlot(now);
+    // Effective records are newest first. A shared label must never mark two devices done.
+    const latestById = new Map(), legacyByName = new Map();
+    for (const r of effectiveRecords) {
+      if (!RecordCore.isMeasurement(r) || r.timestamp < slot.start || r.timestamp > now) continue;
+      const map = r.equipoId ? latestById : legacyByName;
+      const key = r.equipoId || r.equipoNombre;
+      if (!map.has(key)) map.set(key, r);
+    }
     const heading = document.getElementById('reminderSlotHeading');
     if (heading) heading.textContent = `Pendientes de revisar — turno de ${slot.label}`;
     const pendingContainer = document.getElementById('pendingDevicesList');
     const checkedContainer = document.getElementById('checkedDevicesList');
-    pendingContainer.innerHTML = '';
-    checkedContainer.innerHTML = '';
-
-    let pendingCount = 0, checkedCount = 0, alertsToday = 0;
-
-    devicesCache.filter(device => device.activo !== false).forEach(device => {
-      const recs = todayRecords.filter(r => r.equipoId === device.id || r.equipoNombre === device.nombre);
-      if (recs.length === 0) {
-        pendingCount++;
+    const pending = [], checked = [];
+    let alertsToday = 0;
+    for (const device of devicesCache) {
+      if (device.activo === false) continue;
+      const latest = latestById.get(device.id) || legacyByName.get(device.nombre);
+      if (!latest) pending.push(device);
+      else {
+        const out = RecordCore.isRecordOutOfRange(latest, device);
+        if (out) alertsToday++;
+        checked.push({device, latest, out});
+      }
+    }
+    const pendingCount = pending.length, checkedCount = checked.length;
+    const total = pendingCount + checkedCount;
+    syncAndroidReminders(slot.start, total, pendingCount);
+    devicePages(pendingContainer, pending, total ? '🎉 ¡Todos los equipos han sido revisados hoy!' :
+        'Añade un equipo en Ajustes.', device => {
         const card = document.createElement('div');
         card.className = 'device-status-card';
         card.innerHTML = `
@@ -594,12 +698,9 @@
           <button type="button" class="m3-btn m3-btn-tonal m3-btn-sm">🌡️ Registrar</button>
         `;
         card.querySelector('button').addEventListener('click', () => openRecordForDevice(device.id));
-        pendingContainer.appendChild(card);
-      } else {
-        checkedCount++;
-        const latest = recs[0];
-        const out = RecordCore.isRecordOutOfRange(latest, device);
-        if (out) alertsToday++;
+        return card;
+    });
+    devicePages(checkedContainer, checked, 'Aún no se ha registrado ningún equipo hoy.', ({device, latest, out}) => {
         const card = document.createElement('div');
         card.className = 'device-status-card' + (out ? ' card-alert-border' : '');
         card.innerHTML = `
@@ -610,45 +711,27 @@
           <div class="temp-display-badge ${out ? 'temp-alert' : 'temp-ok'}">${latest.temperatura.toFixed(1)} °C</div>
         `;
         card.addEventListener('click', () => openRecordForDevice(device.id));
-        checkedContainer.appendChild(card);
-      }
+        return card;
     });
 
-    if (!pendingCount) pendingContainer.innerHTML = `<div class="empty-placeholder">🎉 ¡Todos los equipos han sido revisados hoy!</div>`;
-    if (!checkedCount) checkedContainer.innerHTML = `<div class="empty-placeholder">Aún no se ha registrado ningún equipo hoy.</div>`;
-
-    const total = devicesCache.filter(device => device.activo !== false).length;
     document.getElementById('kpiTotalDevices').textContent = total;
     document.getElementById('kpiPendingToday').textContent = pendingCount;
     document.getElementById('kpiCheckedToday').textContent = checkedCount;
     document.getElementById('kpiAlertsToday').textContent = alertsToday;
     document.getElementById('dailyProgressBadge').textContent = `${total ? Math.round((checkedCount / total) * 100) : 0}%`;
+    const slots = new Set(effectiveRecords.filter(r=>RecordCore.isMeasurement(r)&&r.timestamp<=Date.now())
+      .map(r=>r.equipoId+'|'+RecordCore.slotKey(r.timestamp)));
+    const day=getTodayISO();
+    const done=devicesCache.filter(d=>d.activo!==false).reduce((n,d)=>n+['09','21'].filter(h=>slots.has(d.id+'|'+day+'/'+h)).length,0);
+    document.getElementById('temperatureDay').textContent=done+' / '+(total*2);
+    document.getElementById('tempBar').value=total?done/(total*2):0;
     document.getElementById('pendingCountChip').textContent = pendingCount;
     document.getElementById('checkedCountChip').textContent = checkedCount;
   }
 
   function renderRecordFormSelectors() {
-    const recSelect = document.getElementById('recordDeviceSelect');
-    const histSelect = document.getElementById('historyFilterDevice');
-    const curRec = recSelect.value, curHist = histSelect.value;
-
-    recSelect.innerHTML = '';
-    devicesCache.filter(d => d.activo !== false).forEach(d => {
-      const opt = document.createElement('option');
-      opt.value = d.id;
-      opt.textContent = `${d.nombre} (${d.minTemp}°C a ${d.maxTemp}°C)`;
-      recSelect.appendChild(opt);
-    });
-    if (curRec && devicesCache.some(d => d.id === curRec)) recSelect.value = curRec;
-
-    histSelect.innerHTML = '<option value="ALL">Todos los equipos</option>';
-    devicesCache.forEach(d => {
-      const opt = document.createElement('option');
-      opt.value = d.id;
-      opt.textContent = d.nombre;
-      histSelect.appendChild(opt);
-    });
-    if ([...histSelect.options].some(option => option.value === curHist)) histSelect.value = curHist;
+    fillDeviceMenu(view('recordDeviceSelect'), devicesCache, true);
+    fillDeviceMenu(view('historyFilterDevice'), devicesCache);
     updateSelectedDeviceRangeBanner();
   }
 
@@ -708,7 +791,9 @@
     const devFilter = document.getElementById('historyFilterDevice').value;
     const dateFilter = document.getElementById('historyFilterDate').value;
     const listEl = document.getElementById('historyRecordsList');
-    const deviceFor = rec => devicesCache.find(d => d.id === rec.equipoId || d.nombre === rec.equipoNombre);
+    const byId = new Map(devicesCache.map(d => [d.id, d]));
+    const byName = new Map(devicesCache.map(d => [d.nombre, d]));
+    const deviceFor = rec => byId.get(rec.equipoId) || byName.get(rec.equipoNombre);
     const filtered = effectiveRecords.filter(rec => {
       if (devFilter && devFilter !== 'ALL' && rec.equipoId !== devFilter) return false;
       if (dateFilter && rec.fecha !== dateFilter) return false;
@@ -801,10 +886,52 @@
     listEl.appendChild(fragment);
   }
 
-  function renderManageDevicesView() {
+  // Keep the number of live cards small without truncating the inventory.
+  const devicePageSize = 40;
+  function devicePages(container, items, empty, makeRow, focusIndex = 0) {
+    function show(first) {
+      const fragment = document.createDocumentFragment();
+      const end = Math.min(first + devicePageSize, items.length);
+      for (let i = first; i < end; i++) fragment.appendChild(makeRow(items[i]));
+      if (!items.length) {
+        const message = document.createElement('div');
+        message.className = 'empty-placeholder';
+        message.textContent = empty;
+        fragment.appendChild(message);
+      } else if (items.length > devicePageSize) {
+        const pager = document.createElement('div');
+        pager.className = 'history-pager';
+        const button = (label, offset) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'm3-btn m3-btn-outline m3-btn-sm';
+          btn.textContent = label;
+          btn.disabled = offset < 0 || offset >= items.length;
+          btn.onclick = () => {
+            show(offset);
+            container.scrollIntoView({block:'start'});
+          };
+          return btn;
+        };
+        pager.append(button('Anterior', first - devicePageSize),
+          (first + 1) + '–' + end + ' de ' + items.length, button('Siguiente', end));
+        fragment.appendChild(pager);
+      }
+      container.replaceChildren(fragment);
+    }
+    show(Math.floor(Math.max(0, focusIndex) / devicePageSize) * devicePageSize);
+  }
+
+  function renderManageDevicesView(savedId) {
     const container = document.getElementById('manageDevicesList');
-    container.innerHTML = '';
-    devicesCache.forEach(dev => {
+    const search = view('deviceSearch');
+    search.classList.toggle('hidden', devicesCache.length <= devicePageSize && !search.value);
+    const query = search.value.trim().toLocaleLowerCase('es');
+    const matches = query ? devicesCache.filter(d =>
+      (d.nombre + ' ' + d.ubicacion).toLocaleLowerCase('es').includes(query)) : devicesCache;
+    view('deviceCount').textContent = (query ? matches.length + ' de ' : '') +
+      devicesCache.length + (devicesCache.length === 1 ? ' equipo' : ' equipos');
+    devicePages(container, matches, query ? 'No hay coincidencias.' : 'Añade el primer equipo.', dev => {
       const row = document.createElement('div');
       row.className = 'manage-device-item';
       row.innerHTML = `
@@ -827,8 +954,8 @@
           showSnackbar('Equipo eliminado');
         }
       });
-      container.appendChild(row);
-    });
+      return row;
+    }, savedId ? matches.findIndex(d => d.id === savedId) : 0);
   }
 
   function switchView(targetId) {
@@ -848,6 +975,7 @@
   }
 
   function openDeviceModal(device = null) {
+    view('m3Snackbar').classList.add('hidden');
     document.getElementById('deviceModalTitle').textContent = device ? 'Editar Equipo' : 'Añadir Equipo';
     document.getElementById('deviceIdInput').value = device ? device.id : '';
     document.getElementById('deviceNameInput').value = device ? device.nombre : '';
@@ -863,6 +991,7 @@
     document.getElementById('deviceOrderInput').value = device && device.orden != null ? device.orden : '';
     document.getElementById('deviceActiveInput').checked = !device || device.activo !== false;
     document.getElementById('deviceModal').classList.remove('hidden');
+    document.querySelector('#deviceModal .m3-modal-sheet').scrollTop = 0;
   }
 
   // Motor ZIP nativo JS
@@ -882,10 +1011,10 @@
     return (crc ^ 0xFFFFFFFF) >>> 0;
   }
 
-  function createStoredZip(files) {
-    const enc = new TextEncoder(), localParts = [], centralParts = [];
+  function zipWriter() {
+    const enc = new TextEncoder(), centralParts = [];
     let offset = 0;
-    files.forEach(f => {
+    function add(f) {
       const nameB = enc.encode(f.name);
       const dataB = f.data instanceof Uint8Array ? f.data : enc.encode(String(f.data));
       const crc = crc32(dataB), size = dataB.length;
@@ -893,7 +1022,8 @@
       lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint32(14, crc, true);
       lv.setUint32(18, size, true); lv.setUint32(22, size, true); lv.setUint16(26, nameB.length, true);
       lh.set(nameB, 30);
-      localParts.push(lh, dataB);
+      if (offset + lh.length + size > 0xffffffff || centralParts.length >= 65534)
+        throw new Error('El ZIP supera el tamaño permitido. Reduce el intervalo.');
 
       const ch = new Uint8Array(46 + nameB.length), cv = new DataView(ch.buffer);
       cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true);
@@ -902,12 +1032,22 @@
       ch.set(nameB, 46);
       centralParts.push(ch);
       offset += lh.length + size;
-    });
-    const cSize = centralParts.reduce((a, p) => a + p.length, 0);
-    const eocd = new Uint8Array(22), ev = new DataView(eocd.buffer);
-    ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, files.length, true);
-    ev.setUint16(10, files.length, true); ev.setUint32(12, cSize, true); ev.setUint32(16, offset, true);
-    return new Blob([...localParts, ...centralParts, eocd], { type: 'application/zip' });
+      return [lh, dataB];
+    }
+    function finish() {
+      const cSize = centralParts.reduce((a, p) => a + p.length, 0);
+      if (offset + cSize + 22 > 0xffffffff) throw new Error('El ZIP supera el tamaño permitido.');
+      const eocd = new Uint8Array(22), ev = new DataView(eocd.buffer);
+      ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, centralParts.length, true);
+      ev.setUint16(10, centralParts.length, true); ev.setUint32(12, cSize, true); ev.setUint32(16, offset, true);
+      return [...centralParts, eocd];
+    }
+    return {add, finish};
+  }
+
+  function createStoredZip(files) {
+    const archive = zipWriter();
+    return new Blob([...files.flatMap(archive.add), ...archive.finish()], {type:'application/zip'});
   }
 
   async function extractStoredZip(buf) {
@@ -931,20 +1071,27 @@
     return out;
   }
 
-  async function nativeExport(blob, name, mode = 'save') {
+  let nativeBusy = false;
+  async function nativeExport(source, name, mode = 'save') {
     const bridge = window.AndroidBridge;
     if (!bridge || typeof bridge.begin !== 'function' || typeof bridge.append !== 'function' || typeof bridge.finish !== 'function') throw new Error('Interfaz de Android no disponible');
-    bridge.begin(name);
+    if (nativeBusy) throw new Error('Hay otra exportación en curso.');
+    nativeBusy = true;
     try {
+      bridge.begin(name);
       const step = 64 * 1024;
-      for (let i = 0; i < blob.size; i += step) {
-        const bytes = new Uint8Array(await blob.slice(i, i + step).arrayBuffer());
-        let binary = '';
-        for (let j = 0; j < bytes.length; j++) binary += String.fromCharCode(bytes[j]);
-        bridge.append(btoa(binary));
+      for await (const blob of (source instanceof Blob ? [source] : source)) {
+        for (let i = 0; i < blob.size; i += step) {
+          const bytes = new Uint8Array(await blob.slice(i, i + step).arrayBuffer());
+          let binary = '';
+          for (let j = 0; j < bytes.length; j += 8192)
+            binary += String.fromCharCode(...bytes.subarray(j, j + 8192));
+          bridge.append(btoa(binary));
+        }
       }
       bridge.finish(mode);
     } catch (err) { bridge.cancel(); throw err; }
+    finally { nativeBusy = false; }
   }
 
   // El formato SHANFOODSGROUP_M3 v2 y todos los datos y fotos se mantienen sin cambios.
@@ -955,8 +1102,8 @@
   async function exportBackupJson() {
     try {
       if (window.RTCleaning) await window.RTCleaning.refresh();
-      const json = JSON.stringify(backupData());
-      await saveFile(new Blob([json], {type:'application/json'}), `Registro_Temperaturas_Backup_${getTodayISO()}.json`);
+      const json = JSON.stringify(await shops.backup(backupData()));
+      await saveFile(new Blob([json], {type:'application/json'}), `Temperaturas_BETA_Backup_${getTodayISO()}.json`);
       showSnackbar('Copia técnica JSON guardada. No es el informe para entregar.');
     } catch(e) { showSnackbar('Error al guardar JSON: ' + e.message); }
   }
@@ -966,12 +1113,12 @@
     btn.disabled = true;
     try {
       if (window.RTCleaning) await window.RTCleaning.refresh();
-      const payload = JSON.stringify(backupData());
+      const payload = JSON.stringify(await shops.backup(backupData()));
       const zipBlob = createStoredZip([
         { name: 'backup_datos.json', data: payload },
         { name: 'informe_temperaturas.csv', data: RecordCore.csv(RecordCore.exportRows(recordsCache,devicesCache)) }
       ]);
-      const fileName = `Registro_Temperaturas_Backup_${getTodayISO()}.zip`;
+      const fileName = `Temperaturas_BETA_Backup_${getTodayISO()}.zip`;
       if (window.AndroidBridge) {
         await nativeExport(zipBlob, fileName, mode);
         statusEl.textContent = mode === 'share' ? 'Selecciona Drive u otra aplicación y comprueba que se ha subido.' :
@@ -992,7 +1139,7 @@
   function assertBackupShape(data) {
     if (!data || typeof data !== 'object') throw new Error('El contenido JSON no es válido');
     const ds = data.equipos || data.devices, rs = data.registros || data.records;
-    if (!Array.isArray(ds) || !Array.isArray(rs) || ds.length > 10000 || rs.length > 40000) throw new Error('Datos incompletos o límites de seguridad excedidos');
+    if (!Array.isArray(ds) || !Array.isArray(rs) || rs.length > 40000) throw new Error('Datos incompletos o límites de seguridad excedidos');
     for (const d of ds) if (!d || !d.id || !(d.nombre || d.name) || !Number.isFinite(Number(d.minTemp ?? d.min)) ||
       !Number.isFinite(Number(d.maxTemp ?? d.max))) throw new Error('Equipo inválido en copia');
     for (const r of rs) if (!r || !r.id || (r.registroTipo !== 'omitted' && !Number.isFinite(Number(r.temperatura ?? r.temp))) || !(r.equipoId || r.deviceId))
@@ -1014,10 +1161,17 @@
       const isJson = /\.json$/i.test(file.name);
       const files = isJson ? null : await extractStoredZip(await file.arrayBuffer());
       let records, devices, restoredCompany, cleaning;
+      const payload=isJson?JSON.parse(await file.text()):files.has('backup_datos.json')?JSON.parse(new TextDecoder().decode(files.get('backup_datos.json'))):null;
+      if(payload?.tiendasBeta && shops){
+        if(!await shops.restore(payload,assertBackupShape))return;
+        scopeStore(); await loadAllData(); await window.RTCleaning.refresh(); renderAll();
+        statusEl.textContent='✅ Importación completada. Tiendas y registros existentes conservados.';
+        return;
+      }
       if (isJson) {
-        ({ds: devices, rs: records, restoredCompany, cleaning} = assertBackupShape(JSON.parse(await file.text())));
+        ({ds: devices, rs: records, restoredCompany, cleaning} = assertBackupShape(payload));
       } else if (files.has('backup_datos.json')) {
-        ({ds: devices, rs: records, restoredCompany, cleaning} = assertBackupShape(JSON.parse(new TextDecoder().decode(files.get('backup_datos.json')))));
+        ({ds: devices, rs: records, restoredCompany, cleaning} = assertBackupShape(payload));
       } else if (files.has('registro.json')) {
         const manifest = JSON.parse(new TextDecoder().decode(files.get('registro.json')));
         ({ds: devices, rs: records, restoredCompany, cleaning} = assertBackupShape(manifest));
@@ -1028,6 +1182,14 @@
           return {...row, foto: await blobAsDataUrl(binary)};
         }));
       } else throw new Error('Falta backup_datos.json o registro.json en la copia ZIP');
+      const target = shops ? {...storeStamp(),storeSnapshot:{...shops.profile(),company:restoredCompany||companyName}} : {};
+      if(shops) {
+        if(companyName)restoredCompany=undefined; // Keep existing company and sibling branches unchanged.
+        devices=devices.map(d=>({...d,storeId:target.storeId}));
+        records=records.map(r=>({...r,...target}));
+        cleaning.plans=cleaning.plans.map(r=>({...r,...target}));
+        cleaning.events=cleaning.events.map(r=>({...r,...target}));
+      }
       const newDevices = new Map(); const newRecords = new Map();
       for (const d of devices) { const n = normalizeDevice(d); if (newDevices.has(n.id)) throw new Error('Equipo duplicado en ZIP'); newDevices.set(n.id, n); }
       for (const r of records) { const n = normalizeRecord(r); if (newRecords.has(n.id)) throw new Error('Registro duplicado en ZIP'); newRecords.set(n.id, n); }
@@ -1044,7 +1206,7 @@
       }
       const companyNotice = (cleaningAdds.length ? `\nSe añadirán ${cleaningAdds.length} elementos de limpieza.` : '') + (restoredCompany === undefined ? '\nSe conservará el nombre de empresa actual.' :
         `\nNombre de la empresa: «${restoredCompany}» (sustituirá al actual).`);
-      if (!confirm(`Se añadirán ${newDs.length} equipos y ${newRs.length} registros NUEVOS. Los datos existentes NO se borrarán ni sobrescribirán.${companyNotice} ¿Continuar?`)) return;
+      if (!confirm(`${shops?'Tienda de destino: '+shops.title(shops.selected())+'\n':''}Se añadirán ${newDs.length} equipos y ${newRs.length} registros NUEVOS. Los datos existentes NO se borrarán ni sobrescribirán.${companyNotice} ¿Continuar?`)) return;
       if (newDs.length || newRs.length || cleaningAdds.length) await new Promise((resolve,reject) => {
         const tx = dbInstance.transaction([STORE_DEVICES,STORE_RECORDS, ...(cleaningAdds.length ? CLEANING_STORES : [])], 'readwrite');
         for (const d of newDs) tx.objectStore(STORE_DEVICES).put(d);
@@ -1055,7 +1217,10 @@
         tx.onabort = () => reject(tx.error || new Error('Restauración interrumpida'));
       });
       if (window.RTCleaning) await window.RTCleaning.refresh();
-      if (restoredCompany !== undefined) saveCompanyName(restoredCompany);
+      if (restoredCompany !== undefined) {
+        if(shops)await shops.rename(restoredCompany);
+        saveCompanyName(restoredCompany);
+      }
       await loadAllData(); renderAll();
       statusEl.textContent = `✅ Importación completada: ${newDs.length} equipos, ${newRs.length} registros nuevos; existentes conservados.`;
       showSnackbar('Copia importada; registros existentes conservados.');
@@ -1064,6 +1229,7 @@
 
   document.addEventListener('DOMContentLoaded', async () => {
     window.RTUpdates.init();
+    bindOutput();
     document.getElementById('btnCancelAction').addEventListener('click', () => document.getElementById('actionModal').classList.add('hidden'));
     let savingAction = false;
     document.getElementById('actionForm').addEventListener('submit', async e => {
@@ -1089,18 +1255,7 @@
       finally { savingAction = false; document.getElementById('btnSaveAction').disabled = false; }
     });
     renderCompanyName();
-    document.getElementById('companySettingsForm').addEventListener('submit', e => {
-      e.preventDefault();
-      try {
-        saveCompanyName(document.getElementById('companyNameInput').value);
-        showSnackbar('Nombre de la empresa guardado en este teléfono.');
-      } catch (error) { showSnackbar('No se pudo guardar: ' + error.message); }
-    });
-    try {
-      const saved = localStorage.getItem(COMPANY_KEY);
-      if (saved) companyName = validateCompanyName(saved);
-      renderCompanyName();
-    } catch (error) { showSnackbar('No se pudo leer el nombre de empresa: ' + error.message); }
+    for(const b of document.querySelectorAll('[data-home]')) b.onclick=()=>switchView('view-'+b.dataset.home);
     document.querySelectorAll('.nav-item').forEach(button => {
       button.addEventListener('click', () => {
         if (button.dataset.target === 'view-cleaning') window.RTCleaning.open();
@@ -1220,34 +1375,43 @@
       });
     }
 
+    view('deviceSearch').addEventListener('input', () => renderManageDevicesView());
     document.getElementById('btnOpenAddDevice').addEventListener('click', () => openDeviceModal(null));
     document.getElementById('btnCloseDeviceModal').addEventListener('click', () => document.getElementById('deviceModal').classList.add('hidden'));
     document.getElementById('btnCancelDeviceModal').addEventListener('click', () => document.getElementById('deviceModal').classList.add('hidden'));
     // Category is descriptive only. It never supplies or changes device limits.
+    const saveButton = document.querySelector('#deviceForm button[type=submit]');
     document.getElementById('deviceForm').addEventListener('submit', async e => {
       e.preventDefault();
+      if (saveButton.disabled) return;
       const minTemp=RecordCore.parseTemperature(document.getElementById('deviceMinTempInput').value);
       const maxTemp=RecordCore.parseTemperature(document.getElementById('deviceMaxTempInput').value);
       const name=document.getElementById('deviceNameInput').value.trim();
       if(!name || !Number.isFinite(minTemp) || !Number.isFinite(maxTemp) || minTemp > maxTemp)
         return showSnackbar('Indica nombre y límites válidos: mínima menor o igual que máxima.');
+      const editingId = view('deviceIdInput').value;
+      const previous = devicesCache.find(d => d.id === editingId);
+      if (editingId && !previous) return showSnackbar('No se encuentra el equipo. Vuelve a abrir la lista.');
+      saveButton.disabled = true;
       try {
-        await dbPut(STORE_DEVICES, {
-          ...(devicesCache.find(d => d.id === document.getElementById('deviceIdInput').value) || {}),
-          id: document.getElementById('deviceIdInput').value || ('eq-' + Date.now()),
+        const id = editingId || 'eq-' + Date.now() + '-' + shops.uid();
+        await saveDevice({
+          ...previous, storeId:shops.selected().id, id,
           nombre: name,
           tipo: document.getElementById('deviceTypeSelect').value,
           minTemp, maxTemp,
           ubicacion: document.getElementById('deviceLocationInput').value.trim(),
           orden: document.getElementById('deviceOrderInput').value.trim() ? Number(document.getElementById('deviceOrderInput').value) : null,
           activo: document.getElementById('deviceActiveInput').checked,
-          createdAt: (devicesCache.find(d=>d.id===document.getElementById('deviceIdInput').value)||{}).createdAt||Date.now()
-        });
+          createdAt: previous?.createdAt || Date.now()
+        }, !!editingId);
         await loadDevices();
-        renderAll();
+        view('deviceSearch').value = '';
+        renderAll(id);
         document.getElementById('deviceModal').classList.add('hidden');
         showSnackbar('Equipo guardado');
       } catch (error) { showSnackbar('No se pudo guardar el equipo: ' + error.message); }
+      finally { saveButton.disabled = false; }
     });
 
     document.getElementById('btnClosePhotoViewer').addEventListener('click', () => document.getElementById('photoViewerModal').classList.add('hidden'));
@@ -1258,13 +1422,17 @@
 
     try {
       await initDatabase();
-      await migrateLegacyData();
+      await shops.init({db:()=>dbInstance,ensure:ensureStores,notify:showSnackbar,validName:validateCompanyName,
+        company:name=>{companyName=name;renderCompanyName();},changed:()=>{renderAll();window.RTCleaning.settingsChanged();},updateDevices:refreshExportDevices});
+      scopeStore();
+      if(shops.selected().primary)await migrateLegacyData();
       await loadAllData();
       if(!localStorage.getItem('rt_monitoring_since_v2')) localStorage.setItem('rt_monitoring_since_v2',String(Date.now()));
       resetEntryMode();
       if (window.RTCleaning) {
         try {
-          window.RTCleaning.attach({db:dbInstance, showSnackbar, saveFile, getCompany:displayCompanyName, switchView, loadExportTools});
+          await window.RTCleaning.attach({get db(){return dbInstance;},get stores(){return [...CLEANING_STORES,reviewStore];},
+            showSnackbar, saveFile, getCompany:displayCompanyName, switchView, loadExportTools,compressImageFile,stamp:storeStamp,refreshHome:renderHomeView});
           document.getElementById('navCleaning').disabled = false;
         }
         catch (error) { showSnackbar('No se pudo iniciar Limpieza: ' + error.message); }

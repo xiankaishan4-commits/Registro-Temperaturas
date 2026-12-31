@@ -7,5 +7,6 @@ import android.content.Intent;
 public class ReminderBootReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context context, Intent intent) {
         ReminderScheduler.scheduleNext(context);
+        CleaningReminder.schedule(context,false);
     }
 }

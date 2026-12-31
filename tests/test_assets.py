@@ -9,6 +9,16 @@ class AssetsTest(unittest.TestCase):
         html=(ASSETS/'index.html').read_text(encoding='utf-8')
         for required in ('deviceActiveInput','btnShareZip','btnExportZip','importZipInput','recordPhotoInput','recordTempInput'):
             self.assertIn(f'id="{required}"',html)
+    def test_pictures_are_bundled_and_available_in_webview(self):
+        html=(ASSETS/'index.html').read_text()
+        self.assertLess(html.index('cleaning-pictures.js'),html.index('src="cleaning.js"'))
+        self.assertEqual((ASSETS/'cleaning-tasks.webp').read_bytes()[8:12],b'WEBP')
+        java=(ROOT/'app/src/main/java/com/shanfoodsgroup/temperaturas/MainActivity.java').read_text()
+        self.assertIn('image/webp',java)
+        self.assertIn(r'cleaning-tasks\\.webp',java)
+        self.assertIn('-pictures',java)
+        self.assertIn('cleaning-tasks.webp',(ASSETS/'styles.css').read_text())
+
     def test_android_bridge_matches_native(self):
         js=(ASSETS/'app.js').read_text(encoding='utf-8')
         java=(ROOT/'app/src/main/java/com/shanfoodsgroup/temperaturas/MainActivity.java').read_text(encoding='utf-8')
@@ -34,11 +44,12 @@ class AssetsTest(unittest.TestCase):
     def test_android_pdf_and_legacy_backups(self):
         java=(ROOT/'app/src/main/java/com/shanfoodsgroup/temperaturas/MainActivity.java').read_text(encoding='utf-8')
         self.assertIn(r'records-core\\.js',java)
-        self.assertIn('generatePdfReport(',java)
-        self.assertIn('PdfReportWriter.write',java)
-        self.assertIn('PdfDocument',(ROOT/'app/src/main/java/com/shanfoodsgroup/temperaturas/PdfReportWriter.java').read_text(encoding='utf-8'))
-        self.assertIn('.pdf',java)
-        self.assertIn('informe_interno.zip',java)
+        self.assertIn('name.endsWith(".pdf")',java)
+        self.assertIn('application/pdf',java)
+        self.assertIn('application/zip',java)
+        self.assertIn('cleaning-vendor/',java)
+        self.assertIn('nativeExport(reports(), name,',(ASSETS/'app.js').read_text(encoding='utf-8'))
+        self.assertIn('PDFDocument.create()', (ASSETS/'report-core.js').read_text(encoding='utf-8'))
         self.assertIn('report-core',java)
         html=(ASSETS/'index.html').read_text(encoding='utf-8')
         self.assertIn('report-core.js',html)
@@ -50,6 +61,6 @@ class AssetsTest(unittest.TestCase):
         self.assertIn('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',java)
         self.assertIn('copias de seguridad',html.lower())
         gradle=(ROOT/'app/build.gradle').read_text(encoding='utf-8')
-        self.assertIn('versionCode 15',gradle)
+        self.assertIn('versionCode 21',gradle)
 
 if __name__=='__main__': unittest.main()

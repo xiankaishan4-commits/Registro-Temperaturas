@@ -18,11 +18,12 @@ public final class ReminderScheduler {
 
     public static void saveSnapshot(Context context, String json) {
         try {
-            if (json == null || json.length() > 750000) return;
+            // New snapshots contain three numbers, independent of inventory size.
+            if (json == null || json.length() > 512) return;
             JSONObject source = new JSONObject(json);
-            JSONArray devices = source.getJSONArray("devices");
-            JSONArray entries = source.getJSONArray("entries");
-            if (devices.length() > 1000 || entries.length() > 4000) return;
+            int total = source.getInt("total");
+            int pending = source.getInt("pending");
+            if (source.getLong("slotStart") <= 0 || pending < 0 || pending > total) return;
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, json).apply();
             scheduleNext(context);
         } catch (Exception ignored) {}
@@ -34,8 +35,6 @@ public final class ReminderScheduler {
         if (json == null) return 0;
         try {
             JSONObject snapshot = new JSONObject(json);
-            JSONArray devices = snapshot.getJSONArray("devices");
-            JSONArray entries = snapshot.getJSONArray("entries");
             Calendar start = Calendar.getInstance();
             start.setTimeInMillis(currentTimeMillis);
             int hour = start.get(Calendar.HOUR_OF_DAY);
@@ -46,6 +45,15 @@ public final class ReminderScheduler {
             start.set(Calendar.SECOND, 0);
             start.set(Calendar.MILLISECOND, 0);
             long lowerBound = start.getTimeInMillis();
+            if (snapshot.has("slotStart")) {
+                // In the next shift no equipment has been checked until a new
+                // measurement in the app replaces this snapshot.
+                return snapshot.getLong("slotStart") == lowerBound
+                    ? snapshot.getInt("pending") : snapshot.getInt("total");
+            }
+            // Read the previous format until the first launch after upgrading.
+            JSONArray devices = snapshot.getJSONArray("devices");
+            JSONArray entries = snapshot.getJSONArray("entries");
             HashSet<String> checked = new HashSet<>();
             for (int i = 0; i < entries.length(); i++) {
                 JSONObject entry = entries.optJSONObject(i);

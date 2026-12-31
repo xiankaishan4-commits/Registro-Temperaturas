@@ -36,12 +36,15 @@
   function releaseInfo(release, current, beta = false) {
     if (!release || release.draft !== false || release.prerelease !== beta ||
         !trustedLink(release.html_url, 'tag')) throw Error('Respuesta de GitHub no válida');
-    const prerelease = versionParts(release.tag_name).pre;
-    if (beta ? prerelease[0] !== 'beta' : prerelease.length !== 0) throw Error('Respuesta de GitHub no válida');
-    const newer = compare(release.tag_name, current) > 0;
+    const tag = release.tag_name;
+    const pattern = beta ? /^v\d+\.\d+\.\d+-beta\.[1-9]\d*$/ : /^v\d+\.\d+\.\d+$/;
+    if (typeof tag !== 'string' || !pattern.test(tag)) throw Error('Respuesta de GitHub no válida');
+    const newer = compare(tag, current) > 0;
+    const download = REPO + '/releases/download/' + tag + '/Registro_Temperaturas_' + tag + '_Firmado.apk';
     const apk = (Array.isArray(release.assets) ? release.assets : []).find(a =>
-      a && a.state === 'uploaded' && a.size > 0 && trustedLink(a.browser_download_url, 'download'));
-    return {newer, version:release.tag_name, release:release.html_url, apk:apk ? apk.browser_download_url : null};
+      a && a.state === 'uploaded' && a.size > 0 && a.browser_download_url === download);
+    const digest = apk && /^sha256:[a-f0-9]{64}$/.test(apk.digest) ? apk.digest : null;
+    return {newer, version:tag, release:REPO + '/releases/tag/' + tag, apk:apk ? download : null, digest};
   }
   let current = null, pending = null, requestId = 0;
   function receive(id, value) { if (pending && id === requestId) pending(value); }
@@ -74,7 +77,8 @@
       for (const release of releases) {
         let info;
         try { info = releaseInfo(release, current, true); }
-        catch (_) { continue; } // Ignore stable, draft, non-Beta and invalid releases.
+        catch (_) { continue; } // Skip other app IDs and invalid releases.
+        if(!info.apk)continue;
         if (!latest || compare(info.version, latest.version) > 0) latest = info;
       }
       if (releases.length < PAGE_SIZE) return latest;
@@ -88,6 +92,33 @@
     });
     document.getElementById('updateLinks').appendChild(a);
   }
+  function installStatus(message, busy) {
+    document.getElementById('updateStatus').textContent = message;
+    for (const id of ['btnCheckUpdates','updateChannel','btnInstallUpdate']) {
+      const field = document.getElementById(id);
+      if (field) field.disabled = busy;
+    }
+  }
+  function offerUpdate(info) {
+    if (info.digest && root.UpdateBridge && typeof root.UpdateBridge.install === 'function') {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'm3-btn m3-btn-primary';
+      button.id = 'btnInstallUpdate';
+      button.textContent = 'Descargar e instalar';
+      button.addEventListener('click', () => {
+        installStatus('Preparando la actualización…', true);
+        try { root.UpdateBridge.install(info.version, info.digest); }
+        catch (_) { installStatus('Error al iniciar la descarga. Vuelve a intentarlo.', false); }
+      });
+      document.getElementById('updateLinks').appendChild(button);
+      addLink(info.release, 'Ver detalles en GitHub');
+    } else {
+      addLink(info.release, 'Ver versión en GitHub');
+      if (info.apk) addLink(info.apk, 'Descargar APK en el navegador');
+      else document.getElementById('updateStatus').textContent += ' El APK todavía no está disponible.';
+    }
+  }
   function init() {
     try {
       current = root.UpdateBridge ? root.UpdateBridge.getVersionName() : null;
@@ -98,7 +129,11 @@
     const channel = document.getElementById('updateChannel');
     const status = document.getElementById('updateStatus');
     const links = document.getElementById('updateLinks');
-    try { if (root.localStorage.getItem(CHANNEL_KEY) === 'beta') channel.value = 'beta'; }
+    try {
+      const saved = root.localStorage.getItem(CHANNEL_KEY);
+      channel.value = saved === 'stable' || saved === 'beta' ? saved :
+        (current && versionParts(current).pre[0] === 'beta' ? 'beta' : 'stable');
+    }
     catch (_) { /* The selector still works without storage. */ }
     channel.addEventListener('change', () => {
       try { root.localStorage.setItem(CHANNEL_KEY, channel.value); }
@@ -123,14 +158,10 @@
         else if (beta) status.textContent = `No hay una actualización Beta más reciente. Última Beta: ${info.version}. Versión instalada: ${current}.`;
         else if (versionParts(current).pre.length) status.textContent = `No hay una actualización oficial más reciente. Última versión oficial: ${info.version}. Versión instalada: ${current}.`;
         else status.textContent = 'Ya tienes la última versión disponible.';
-        if (info.newer) {
-          addLink(info.release, 'Ver Release en GitHub');
-          if (info.apk) addLink(info.apk, 'Descargar APK');
-          else status.textContent += ' El APK todavía no está disponible; consulta el Release.';
-        }
+        if (info.newer) offerUpdate(info);
       } catch (error) { status.textContent = 'No se pudo comprobar: ' + error.message + '. Inténtalo de nuevo cuando tengas conexión.'; }
       finally { btn.disabled = channel.disabled = false; }
     });
   }
-  root.RTUpdates = {compare, trustedLink, releaseInfo, receive, init};
+  root.RTUpdates = {compare, trustedLink, releaseInfo, receive, installStatus, init};
 })(typeof window !== 'undefined' ? window : globalThis);

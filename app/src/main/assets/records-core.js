@@ -54,7 +54,8 @@
       const range = recordRange(r, d);
       const measured = isMeasurement(r);
       return {
-        equipo: String((d && d.nombre) || r.equipoNombre || 'Equipo'),
+        equipo: String(r.equipoNombre || (d && d.nombre) || 'Equipo'),
+        storeSnapshot:r.storeSnapshot,
         fecha: measured ? dateISO(Number(r.timestamp)) : String(r.fecha || ''),
         hora: measured ? timeHHMM(Number(r.timestamp)) : '',
         temperatura: measured ? Number(r.temperatura).toFixed(1).replace('.', ',') : '',

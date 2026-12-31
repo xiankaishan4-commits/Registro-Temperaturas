@@ -62,6 +62,127 @@ async function exportZip(page) {
   const file = path.join(os.tmpdir(),`rt-test-${process.pid}-${Date.now()}.zip`);
   await (await download).saveAs(file); return file;
 }
+
+async function checkUpgrade(browser,base) {
+  const page=await browser.newPage();
+  const errors=[];
+  page.on('pageerror', e=>errors.push(e.message));
+  await page.addInitScript(v=>{window.UpdateBridge={getVersionName:()=>v};},version);
+  await page.goto(base+'/seed');
+  const plan={id:'p1',taskId:'t1',kind:'daily',area:'Horno',instructions:'Limpiar',assignee:'Ana',active:true,createdAt:1,effectiveFrom:'2026-01-01',startDate:'2026-01-01',frequency:'daily',weekday:1,monthday:31,interval:15,slots:[{id:'am',name:'Mañana',time:'09:00'}]};
+  const time=Date.parse('2026-01-01T09:00:00+01:00');
+  const event={id:'done:p1/2026-01-01/am',occurrenceId:'p1/2026-01-01/am',person:'Luis',notes:'Listo',status:'Realizado',recordedAt:time,completedAt:time};
+  const device={id:'aht',nombre:'AHT 01',minTemp:-24,maxTemp:-18,tipo:'CONGELACION',activo:true};
+  const records=[-19.2,-17.5].map((temperatura,i)=>({
+    id:'reading-'+i,equipoId:'aht',responsable:'Luis',temperatura,fecha:'2026-01-01',
+    timestamp:time+i*43200000,observaciones:i?'Revisado':'',fueraDeRango:i===1,
+    foto:'data:image/png;base64,'+photo.toString('base64')
+  }));
+  // Model the four existing stores and preferences of 1.7.0, without a ZIP import.
+  await page.evaluate(async rows=>{
+    localStorage.setItem('rt_company_name_v1','Empresa anterior');
+    localStorage.setItem('rt_update_channel','beta');
+    const req=indexedDB.open('ShanTemperaturasDB',8);
+    await new Promise((ok,fail)=>{
+      req.onupgradeneeded=()=>{
+        for(const [name,items] of Object.entries(rows)){
+          const store=req.result.createObjectStore(name,{keyPath:'id'});
+          for(const row of items)store.add(row);
+        }
+      };
+      req.onsuccess=()=>{req.result.close();ok();};
+      req.onerror=()=>fail(req.error);
+    });
+  },{equipos:[device],registros:records,limpiezaPlanes:[plan],limpiezaEventos:[event]});
+  await page.goto(base+'/index.html');
+  let first;
+  for(let i=0;i<2;i++){
+    if(i)await page.reload();
+    await waitFor(page,()=>document.querySelector('#navCleaning')?.disabled===false);
+    const data=await page.evaluate(()=>RTStores.data(RTStores.selected().id));
+    assert.equal(data.store.primary,true);
+    assert.equal(data.store.company,'Empresa anterior');
+    assert.equal(await page.locator('#updateChannel').inputValue(),'beta');
+    assertPreserved({devices:data.equipos,records:data.registros},{devices:[device],records});
+    assert.deepEqual(data.limpieza.plans,[plan]);
+    assert.deepEqual(data.limpieza.events,[event]);
+    assert.deepEqual(data.limpieza.reviews,[]);
+    if(i)assert.deepEqual(data,first);
+    first=data;
+  }
+  assert.deepEqual(errors,[]);
+  await page.close();
+  console.log('Upgrade 1.7.0: company, two readings with photos, cleaning plan and event preserved on restart');
+}
+
+async function checkLargeInventory(browser, base) {
+  const page = await browser.newPage({viewport:{width:360,height:580}});
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('dialog', d => d.accept());
+  await page.addInitScript(() => {
+    window.ReminderBridge = {sync: json => window.temperatureSnapshot = JSON.parse(json)};
+  });
+  await page.clock.setFixedTime(new Date('2026-12-24T11:00:00Z'));
+  await page.goto(base+'/index.html');
+  await waitFor(page, () => window.temperatureSnapshot?.total === 0);
+  await nav(page, 'devices');
+  const equipos = Array.from({length:10001}, (_,i) => ({
+    id:'unit-'+String(i).padStart(5,'0'), nombre:'Equipo '+i, minTemp:0, maxTemp:5, activo:true
+  }));
+  const file = {name:'muchos.json',mimeType:'application/json',
+    buffer:Buffer.from(JSON.stringify({equipos,registros:[]}))};
+  await page.locator('#importZipInput').setInputFiles(file);
+  await waitFor(page, () => window.temperatureSnapshot?.total === 10001);
+  assert.equal(await page.locator('#manageDevicesList .manage-device-item').count(),40);
+  await page.locator('#manageDevicesList button').filter({hasText:'Siguiente'}).click();
+  assert.match(await page.locator('.manage-device-item').first().textContent(),/Equipo 40\b/);
+  await page.locator('#deviceSearch').fill('equipo 10000');
+  assert.equal(await page.locator('.manage-device-item').count(),1);
+  // A fixed clock exercises two creations in the same millisecond.
+  const key = await addDevice(page, 'AHT extra','CONGELACION','-24','-18');
+  await addDevice(page, 'AHT extra','CONGELACION','-22','-16');
+  const sameName = (await readDB(page)).devices.filter(d => d.nombre === 'AHT extra');
+  assert.equal(sameName.length,2);
+  const second = sameName.find(d => d.id !== key).id;
+  await page.reload();
+  await waitFor(page, () => window.temperatureSnapshot?.total === 10003);
+  assert.equal(await page.locator('#recordDeviceSelect').evaluate(el=>el.options.length),10003);
+  await nav(page, 'record');
+  await page.locator('#recordDeviceSelect').selectOption(key);
+  await page.locator('#recordTempInput').fill('-19.2');
+  await page.locator('#recordEmployeeInput').fill('Ana');
+  await attachPhoto(page);
+  await save(page,1);
+  const state = await page.evaluate(() => window.temperatureSnapshot);
+  assert.equal(state.total,10003);
+  assert.equal(state.pending,10002);
+  assert.ok(state.slotStart > 0 && JSON.stringify(state).length < 100);
+  assert.equal(await page.locator('#kpiCheckedToday').textContent(),'1');
+  assert.equal(await page.locator('#kpiPendingToday').textContent(),'10002');
+  assert.equal(await page.locator('#pendingDevicesList .device-status-card').count(),40);
+  const zip = await exportZip(page);
+  await page.close();
+  const copy = await browser.newPage();
+  copy.on('pageerror', e => errors.push(e.message));
+  copy.on('dialog', d => d.accept());
+  await copy.goto(base+'/index.html');
+  await waitFor(copy, () => !document.getElementById('navCleaning').disabled);
+  await nav(copy,'devices');
+  await copy.locator('#importZipInput').setInputFiles(zip);
+  await waitFor(copy, () => document.querySelector('#backupStatusText').textContent.includes('Importación completada'));
+  const restored = await readDB(copy);
+  assert.equal(restored.devices.length,10003);
+  assert.equal(restored.devices.find(d=>d.id===key).maxTemp,-18);
+  assert.equal(restored.devices.find(d=>d.id===second).maxTemp,-16);
+  assert.equal(restored.records[0].equipoId,key);
+  assert.ok(restored.records[0].foto.startsWith('data:image/'));
+  assert.deepEqual(errors,[]);
+  fs.unlinkSync(zip);
+  await copy.close();
+  console.log('10,003 devices: JSON, paging, search, same-time adds, reload, photo, reminder counts and ZIP restore passed');
+}
+
 (async()=>{
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const base=`http://127.0.0.1:${server.address().port}`;
@@ -71,6 +192,12 @@ async function exportZip(page) {
   const page=await context.newPage(); const errors=[]; page.on('pageerror',e=>errors.push(e.message));
   page.on('dialog',d=>d.accept());
   try {
+    // Include the store suites in the existing Beta workflow before signing.
+    for(const suite of ['test_stores.cjs','test_stores_app.cjs']){
+      require('node:child_process').execFileSync(process.execPath,[path.join(__dirname,suite)],{stdio:'inherit'});
+    }
+    await checkUpgrade(browser,base);
+    await checkLargeInventory(browser,base);
     await page.goto(base+'/seed');
     // Existing v1.5 DB plus an older separate DB with Blob photographs.
     await page.evaluate(async(photo64)=>{
@@ -205,87 +332,76 @@ async function exportZip(page) {
       const saved=(await readDB(page)).records.find(r=>r.temperatura===Number(temp) && r.equipoId===aht);
       assert(saved && saved.fueraDeRango===alert && saved.observaciones==='');
     }
-    // Latest stable release, numeric version ordering, same/older release, missing APK,
-    // offline, HTTP/rate-limit errors, malformed payload, retry and native callback.
+    // Beta accepts only the main app ID's release family, ignoring the separate tiendas package.
     await nav(page,'devices');
     assert.equal(await page.locator('#appVersion').textContent(),'Versión '+version);
     assert.equal(await page.locator('#view-devices > div').last().getAttribute('id'),'appUpdateSettings');
-    const endpoint='https://api.github.com/repos/xiankaishan4-commits/Registro-Temperaturas/releases/latest';
+    const endpoint='https://api.github.com/repos/xiankaishan4-commits/Registro-Temperaturas/releases?per_page=30&page=1';
     const repo='https://github.com/xiankaishan4-commits/Registro-Temperaturas';
-    let response={draft:false,prerelease:false,tag_name:'v1.10.0',html_url:repo+'/releases/tag/v1.10.0',assets:[{state:'uploaded',size:50,browser_download_url:repo+'/releases/download/v1.10.0/app.apk'}]};
-    let code=200;
-    await page.route(endpoint,route=>route.fulfill({status:code,contentType:'application/json',body:JSON.stringify(response)}));
-    const betaInstalled=version.includes('-');
-    const noUpdateText=betaInstalled?'No hay una actualización oficial':'Ya tienes';
-    const noUpdateRelease=betaInstalled?'1.6.1':version;
+    const betaRelease=tag=>({draft:false,prerelease:true,tag_name:tag,html_url:repo+'/releases/tag/'+tag,
+      assets:[{state:'uploaded',size:50,digest:'sha256:'+'a'.repeat(64),browser_download_url:repo+'/releases/download/'+tag+'/Registro_Temperaturas_'+tag+'_Firmado.apk'}]});
+    const upcoming=betaRelease('v9.8.0-beta.10');
+    const wrong=[{...betaRelease('v99.0.0'),prerelease:false},betaRelease('v99.0.0-beta-tiendas.1'),{...upcoming,draft:true},{...upcoming,assets:[]}];
+    let response=[...wrong,upcoming],code=200;
+    await page.route(url=>url.href===endpoint,route=>route.fulfill({status:code,json:response}));
     const updatesBefore=await readDB(page);
     async function checkUpdate(text) {
       await page.locator('#btnCheckUpdates').click();
       await waitFor(page,text=>document.querySelector('#updateStatus').textContent.includes(text),text);
       assert.equal(await page.locator('#btnCheckUpdates').isEnabled(),true);
     }
-    await checkUpdate('Nueva versión'); assert.equal(await page.locator('#updateLinks a').count(),2);
-    assert.equal(await page.locator('#updateLinks a').last().getAttribute('href'),response.assets[0].browser_download_url);
-    response={...response,tag_name:'v'+version.split('-')[0]}; await checkUpdate(betaInstalled?'Nueva versión':noUpdateText); assert.equal(await page.locator('#updateLinks a').count(),betaInstalled?2:0);
-    response={...response,tag_name:'v1.5.9'}; await checkUpdate(noUpdateText);
-    response={...response,tag_name:'v2.0.0',assets:[]}; await checkUpdate('todavía no está disponible');
-    code=403; await checkUpdate('HTTP 403'); assert.equal(await page.locator('#updateLinks a').count(),0);
-    code=200; response={}; await checkUpdate('no válida');
-    await context.setOffline(true); await checkUpdate('Sin conexión'); await context.setOffline(false);
-    await page.evaluate(()=>{window.UpdateBridge.check=id=>setTimeout(()=>window.RTUpdates.receive(id,{error:'Fallo nativo de red'}),20);});
+    assert.equal(await page.locator('#updateChannel').inputValue(),'beta');
+    assert.equal(await page.locator('#updateChannel option').count(),2);
+    await checkUpdate('Nueva versión Beta disponible: '+upcoming.tag_name);
+    assert.equal(await page.locator('#updateLinks a').last().getAttribute('href'),upcoming.assets[0].browser_download_url);
+    response=[...wrong,betaRelease('v'+version)];await checkUpdate('No hay una actualización Beta más reciente');
+    assert.equal(await page.locator('#updateLinks a').count(),0);
+    response=wrong;await checkUpdate('No hay versiones Beta publicadas');
+    code=403;await checkUpdate('HTTP 403');
+    code=200;response={};await checkUpdate('no válida');
+    await context.setOffline(true);await checkUpdate('Sin conexión');await context.setOffline(false);
+    await page.evaluate(()=>{window.UpdateBridge.check=id=>window.RTUpdates.receive(id,{error:'Fallo nativo de red'});});
     await checkUpdate('Fallo nativo');
-    await page.evaluate(version=>{window.UpdateBridge.check=id=>window.RTUpdates.receive(id,{draft:false,prerelease:false,tag_name:'v'+version,html_url:'https://github.com/xiankaishan4-commits/Registro-Temperaturas/releases/tag/v'+version});},noUpdateRelease);
-    await checkUpdate(noUpdateText);
     await page.evaluate(()=>{
       window.originalTimeout=window.setTimeout;
       window.setTimeout=(fn,ms,...args)=>window.originalTimeout(fn,ms===25000?20:ms,...args);
       window.UpdateBridge.check=()=>{};
     });
     await checkUpdate('Tiempo de espera agotado');
-    await page.evaluate(version=>{
+    await page.evaluate(pages=>{
       window.setTimeout=window.originalTimeout;
-      window.UpdateBridge.check=id=>{
-        window.RTUpdates.receive(id-1,{error:'Respuesta antigua que debe ignorarse'});
-        window.RTUpdates.receive(id,{draft:false,prerelease:false,tag_name:'v'+version,html_url:'https://github.com/xiankaishan4-commits/Registro-Temperaturas/releases/tag/v'+version});
+      window.requestedBetaPages=[];
+      window.UpdateBridge.check=(id,beta,n)=>{
+        window.requestedBetaPages.push([beta,n]);
+        window.RTUpdates.receive(id-1,{error:'Respuesta antigua'});
+        window.RTUpdates.receive(id,{releases:pages[n-1]});
       };
-    },noUpdateRelease);
-    await checkUpdate(noUpdateText);
-    // Beta uses the Releases list, including subsequent pages, and compares version numbers.
-    const channel = page.locator('#updateChannel');
-    const betaRelease = tag => ({
-      draft:false, prerelease:true, tag_name:tag, html_url:repo+'/releases/tag/'+tag,
-      assets:[{state:'uploaded',size:50,browser_download_url:repo+'/releases/download/'+tag+'/app.apk'}]
+    },[[...Array(29).fill(wrong[0]),betaRelease('v9.8.0-beta.9')],[...wrong,upcoming]]);
+    await checkUpdate('Nueva versión Beta disponible: '+upcoming.tag_name);
+    assert.deepEqual(await page.evaluate(()=>window.requestedBetaPages),[[true,1],[true,2]]);
+    // A native update requires an explicit tap, a matching asset and its digest.
+    await page.evaluate(()=>{
+      window.UpdateBridge.install=(tag,hash)=>{ window.installArgs=[tag,hash]; };
     });
-    const newerBeta = betaRelease('v1.7.0-beta.10');
-    const pages = [
-      [...Array(29).fill({...newerBeta,prerelease:false}), betaRelease('v1.7.0-beta.9')],
-      [{...newerBeta,draft:true}, betaRelease('v2.0.0-rc.1'), newerBeta]
-    ];
-    await page.evaluate(pages => {
-      window.requestedBetaPages = [];
-      window.UpdateBridge.check = (id, beta, page) => {
-        window.requestedBetaPages.push([beta, page]);
-        window.RTUpdates.receive(id, {releases:pages[page-1]});
-      };
-    }, pages);
-    assert.equal(await channel.inputValue(),'stable');
-    await channel.selectOption('beta');
-    await checkUpdate('Nueva versión Beta disponible: v1.7.0-beta.10');
-    assert.deepEqual(await page.evaluate(()=>window.requestedBetaPages), [[true,1],[true,2]]);
-    assert.equal(await page.locator('#updateLinks a').last().getAttribute('href'),newerBeta.assets[0].browser_download_url);
-    await page.reload();
-    await nav(page,'devices');
-    assert.equal(await channel.inputValue(),'beta');
-    const betaEndpoint = endpoint.replace('/latest','?per_page=30&page=1');
-    let betaResponse = [betaRelease('v1.7.0-beta.2')];
-    await page.route(url=>url.href===betaEndpoint, route=>route.fulfill({json:betaResponse}));
-    await checkUpdate('No hay una actualización Beta más reciente');
-    assert.equal(await page.locator('#updateLinks a').count(),0);
-    betaResponse = [];
-    await checkUpdate('No hay versiones Beta publicadas');
-    await channel.selectOption('stable');
-    assert.equal(await page.locator('#updateStatus').textContent(),'');
+    await checkUpdate('Nueva versión Beta disponible: '+upcoming.tag_name);
+    assert.equal(await page.evaluate(()=>window.installArgs),undefined);
+    await page.click('#btnInstallUpdate');
+    assert.deepEqual(await page.evaluate(()=>window.installArgs),[upcoming.tag_name,upcoming.assets[0].digest]);
+    assert.equal(await page.isDisabled('#btnInstallUpdate'),true);
+    assert.equal(await page.isDisabled('#btnCheckUpdates'),true);
+    await page.evaluate(()=>RTUpdates.installStatus('Verificado',false));
+    assert.equal(await page.isDisabled('#btnInstallUpdate'),false);
+    await page.selectOption('#updateChannel','stable');
+    assert.equal(await page.locator('#btnInstallUpdate').count(),0);
+    await page.evaluate(stable=>{
+      window.UpdateBridge.check=(id,beta,n)=>{window.requestedBetaPages.push([beta,n]);window.RTUpdates.receive(id,stable);};
+    },{...betaRelease('v1.7.0'),prerelease:false});
+    await checkUpdate('No hay una actualización oficial más reciente');
+    assert.deepEqual(await page.evaluate(()=>window.requestedBetaPages.at(-1)),[false,1]);
+    assert.equal(await page.locator('#btnInstallUpdate').count(),0);
+    await page.selectOption('#updateChannel','beta');
     assert.deepEqual(await readDB(page),updatesBefore);
+
     if(process.env.RT_SCREENSHOT_DIR) await page.screenshot({path:path.join(process.env.RT_SCREENSHOT_DIR,'settings-version.png'),fullPage:true});
     // Real ZIP download, clean-profile restore, same-ID deduplication, photos, metadata.
     await nav(page,'devices'); await page.locator('#companyNameInput').fill('Empresa nueva 食品'); await page.locator('#companySettingsForm button').click();
@@ -353,6 +469,7 @@ async function exportZip(page) {
     const workbookPath=await (await workbookDownload).path();
     assert.equal(fs.readFileSync(workbookPath).subarray(0,2).toString(),'PK');
     assert.equal(await page.evaluate(()=>typeof ExcelJS.Workbook),'function');
+    await require('./check_photo_reports.cjs')(page);
     assert.deepEqual(errors,[]); fs.unlinkSync(zip); await clean.close();
     console.log('Browser: five categories, independent decimal limits, legacy migration, required fields, AHT morning/evening, red alert, correction, persistence, ZIP/JSON merge, photos and corrupt backup passed');
   } finally {await browser.close(); server.close();}

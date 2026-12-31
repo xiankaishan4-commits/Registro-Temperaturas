@@ -41,8 +41,9 @@ public class MainActivity extends Activity {
     private static final String HOST="appassets.androidplatform.net";
     private static final int REQUEST_FILE=200;
     private static final int REQUEST_EXPORT=201;
-    private static final String AUTH="com.shanfoodsgroup.temperaturas.backups";
+    private static final String AUTH=BuildConfig.APPLICATION_ID+".backups";
     private WebView view;
+    private ApkUpdater apkUpdater;
     private android.webkit.ValueCallback<Uri[]> fileCallback;
     private Uri cameraUri;
     private File pendingFile;
@@ -68,9 +69,11 @@ public class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setMediaPlaybackRequiresUserGesture(true);
         view.addJavascriptInterface(new BackupBridge(),"AndroidBridge");
-        view.addJavascriptInterface(new UpdateBridge(this, view), "UpdateBridge");
+        apkUpdater = new ApkUpdater(this, view);
+        view.addJavascriptInterface(new UpdateBridge(this, view, apkUpdater), "UpdateBridge");
         view.addJavascriptInterface(new ReminderBridge(), "ReminderBridge");
         ReminderScheduler.scheduleNext(this);
+        CleaningReminder.schedule(this,false);
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 311);
         }
@@ -89,11 +92,11 @@ public class MainActivity extends Activity {
                 if(!path.startsWith("/assets/"))return errorResponse();
                 path=path.substring("/assets/".length());
                 // Assets are a fixed whitelist. Do not expose private Android app files.
-                if(!path.matches("(index\\.html|cleaning(?:-core|-export)?\\.js|cleaning-vendor/(?:pdf-lib\\.min\\.js|fontkit\\.min\\.js|NotoSans-Regular\\.ttf)|app\\.js|updates\\.js|records-core\\.js|report-core\\.js|excel-core\\.js|vendor/exceljs\\.min\\.js|styles\\.css|icon-192\\.png|icon-512\\.png|manifest\\.webmanifest)"))return errorResponse();
-                String mime=path.endsWith(".html")?"text/html":path.endsWith(".js")?"application/javascript":path.endsWith(".css")?"text/css":path.endsWith(".ttf")?"font/ttf":path.endsWith(".png")?"image/png":"application/manifest+json";
+                if(!path.matches("(index\\.html|(?:stores|plan|monthly)\\.js|cleaning(?:-core|-export|-pictures)?\\.js|cleaning-tasks\\.webp|cleaning-vendor/(?:pdf-lib\\.min\\.js|fontkit\\.min\\.js|NotoSans-Regular\\.ttf)|app\\.js|updates\\.js|records-core\\.js|report-core\\.js|excel-core\\.js|vendor/exceljs\\.min\\.js|styles\\.css|icon-192\\.png|icon-512\\.png|manifest\\.webmanifest)"))return errorResponse();
+                String mime=path.endsWith(".html")?"text/html":path.endsWith(".js")?"application/javascript":path.endsWith(".css")?"text/css":path.endsWith(".ttf")?"font/ttf":path.endsWith(".webp")?"image/webp":path.endsWith(".png")?"image/png":"application/manifest+json";
                 try{
                     InputStream in=getAssets().open(path);
-                    WebResourceResponse response=new WebResourceResponse(mime,(path.endsWith(".png")||path.endsWith(".ttf"))?null:"UTF-8",in);
+                    WebResourceResponse response=new WebResourceResponse(mime,(path.endsWith(".png")||path.endsWith(".webp")||path.endsWith(".ttf"))?null:"UTF-8",in);
                     response.setResponseHeaders(java.util.Collections.singletonMap("Cache-Control","no-store"));
                     return response;
                 }catch(IOException ex){return errorResponse();}
@@ -197,13 +200,13 @@ public class MainActivity extends Activity {
         pendingFilename=name;
         if(mode.equals("share")){
             // Our provider streams the ZIP directly to the selected app (e.g. Google Drive).
-            Uri uri=new Uri.Builder().scheme("content").authority(AUTH).appendPath(name).build();
+            Uri uri=new Uri.Builder().scheme("content").authority(AUTH).appendPath(file.getName()).build();
             Intent send=new Intent(Intent.ACTION_SEND);
             send.setType(exportMime(name));
             send.putExtra(Intent.EXTRA_STREAM,uri);
             send.setClipData(android.content.ClipData.newRawUri(name,uri));
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(send,"Compartir copia"));
+            startActivity(Intent.createChooser(send,"Compartir archivo"));
         }else{
             Intent save=new Intent(Intent.ACTION_CREATE_DOCUMENT);
             save.addCategory(Intent.CATEGORY_OPENABLE);
@@ -222,26 +225,16 @@ public class MainActivity extends Activity {
     }
 
     private class ReminderBridge {
+        @JavascriptInterface public void cleaning(String json) {
+            CleaningReminder.update(MainActivity.this,json);
+        }
         @JavascriptInterface public void sync(String stateJson) {
             ReminderScheduler.saveSnapshot(MainActivity.this, stateJson);
         }
     }
 
     private class BackupBridge{
-        // Large photo reports arrive as an offline, private ZIP stream via begin/append/finish.
-        // The ZIP is converted into a human-readable PDF and never offered as a backup.
-        private void generatePdfReport(File input) {
-            File pdf = new File(getCacheDir(), "pdf_report_" + System.currentTimeMillis() + ".pdf");
-            try {
-                PdfReportWriter.write(input, pdf);
-                main.post(() -> exportFile(pdf, "Informe_Temperaturas_" +
-                    new java.text.SimpleDateFormat("yyyy-MM-dd_HHmm", java.util.Locale.ROOT)
-                        .format(new java.util.Date()) + ".pdf", "save"));
-            } catch (Exception e) {
-                pdf.delete();
-                toast("No se ha podido generar el PDF: " + e.getMessage());
-            } finally { input.delete(); }
-        }
+        // PDF, ZIP and spreadsheet exports use the same chunked file stream.
         @JavascriptInterface public void begin(String filename){
             synchronized(backupLock){
                 closeStream();
@@ -267,14 +260,7 @@ public class MainActivity extends Activity {
                 final String name=pendingFilename;
                 workingFile=null;
                 if(file==null)throw new IllegalStateException("No hay copia");
-                if("pdfReport".equals(mode)) {
-                    if (!"informe_interno.zip".equals(name)) {
-                        file.delete(); throw new IllegalArgumentException("Paquete PDF no válido");
-                    }
-                    new Thread(() -> generatePdfReport(file), "temperaturas-pdf-offline").start();
-                } else {
-                    main.post(()->exportFile(file,name,"share".equals(mode)?"share":"save"));
-                }
+                main.post(()->exportFile(file,name,"share".equals(mode)?"share":"save"));
             }
         }
         @JavascriptInterface public void cancel(){
@@ -290,6 +276,14 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed(){
         // Keep this single-page app open unless user presses back twice.
         if(view!=null&&view.canGoBack())view.goBack();else super.onBackPressed();
+    }
+    @Override protected void onResume(){
+        super.onResume();
+        if(apkUpdater!=null)apkUpdater.onResume();
+    }
+    @Override protected void onPause(){
+        if(apkUpdater!=null)apkUpdater.onPause();
+        super.onPause();
     }
     @Override protected void onDestroy(){
         if(view!=null)view.destroy();

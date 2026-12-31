@@ -14,14 +14,25 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Read-only release checks. No measurement data, credentials or install permissions. */
+/** Explicit update checks. No measurement data is sent to GitHub. */
 public final class UpdateBridge {
-    private static final String REPO = "https://github.com/xiankaishan4-commits/Registro-Temperaturas/releases/";
+    static final String REPO = "https://github.com/xiankaishan4-commits/Registro-Temperaturas/releases/";
     private static final String RELEASES_API = "https://api.github.com/repos/xiankaishan4-commits/Registro-Temperaturas/releases";
     private final Activity activity;
     private final WebView web;
     private final AtomicBoolean busy = new AtomicBoolean();
-    UpdateBridge(Activity activity, WebView web) { this.activity = activity; this.web = web; }
+    private final ApkUpdater updater;
+    UpdateBridge(Activity activity, WebView web, ApkUpdater updater) {
+        this.activity = activity;
+        this.web = web;
+        this.updater = updater;
+    }
+
+    @JavascriptInterface public void install(String tag, String hash) {
+        activity.runOnUiThread(() -> {
+            if (!activity.isDestroyed() && !activity.isFinishing()) updater.request(tag, hash);
+        });
+    }
 
     @JavascriptInterface public String getVersionName() { return BuildConfig.VERSION_NAME; }
 
@@ -68,8 +79,11 @@ public final class UpdateBridge {
     }
 
     @JavascriptInterface public void openRelease(String url) {
-        if (url == null || url.matches(".*[\\s\\\\?#].*") ||
-            !(url.startsWith(REPO + "tag/") || (url.startsWith(REPO + "download/") && url.endsWith(".apk")))) return;
+        if (url == null || !url.startsWith(REPO)) return;
+        String suffix = url.substring(REPO.length());
+        String version = "v[0-9]+[.][0-9]+[.][0-9]+(?:-beta[.][1-9][0-9]*)?";
+        if (!suffix.matches("tag/" + version) &&
+                !suffix.matches("download/(" + version + ")/Registro_Temperaturas_\\1_Firmado[.]apk")) return;
         activity.runOnUiThread(() -> {
             try { activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
             catch (android.content.ActivityNotFoundException e) {

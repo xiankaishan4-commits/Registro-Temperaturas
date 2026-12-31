@@ -7,7 +7,7 @@ function safe(v){let x=String(v==null?'':v).slice(0,32767);return /^[\s\t\r\n]*[
 function number(v){if(v==null||v==='')return null;const x=Number(typeof v==='string'?v.replace(',','.'):v);return Number.isFinite(x)?x:null;}
 function monthInfo(ym){let m=/^(\d{4})-(0[1-9]|1[0-2])$/.exec(String(ym||''));if(!m)throw Error('Selecciona un mes válido (AAAA-MM)');let year=+m[1],month=+m[2];if(year<1900||year>9998)throw Error('Año fuera de rango');return {key:ym,year,month,days:new Date(Date.UTC(year,month,0)).getUTCDate()};}
 function rank(d){const n=Number(d.orden);return d.orden!=null&&d.orden!==''&&Number.isInteger(n)&&n>0?n:Number.MAX_SAFE_INTEGER;}
-function normalized(rows){if(!Array.isArray(rows))throw Error('Registros no válidos');return rows.map(r=>({equipo:safe(r.equipo||''),fecha:String(r.fecha||''),hora:String(r.hora||''),temperatura:number(r.temperatura),responsable:safe(r.responsable||''),observaciones:safe(r.observaciones||''),id:String(r.id||'')}));}
+function normalized(rows){if(!Array.isArray(rows))throw Error('Registros no válidos');return rows.map(r=>({equipo:safe(r.equipo||''),fecha:String(r.fecha||''),hora:String(r.hora||''),temperatura:number(r.temperatura),responsable:safe(r.responsable||''),observaciones:safe(r.observaciones||''),id:String(r.id||''),storeSnapshot:r.storeSnapshot,foto:r.foto}));}
 
 function validDate(s){
  if(!/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(String(s||'')))return false;
@@ -33,9 +33,9 @@ function prepare(rows,devices,options={}){
   if(!names.has(name))names.set(name,{name,orden:rank(d),i});
   else names.get(name).orden=Math.min(names.get(name).orden,rank(d));
  });
- const records=all.filter(r=>validDate(r.fecha)&&r.fecha>=from&&r.fecha<=to&&(!selected||names.has(r.equipo)));
+ const records=all.filter(r=>validDate(r.fecha)&&r.fecha>=from&&r.fecha<=to&&(!selected||names.has(r.equipo)||r.storeSnapshot));
  if(records.length>25000)throw Error('Demasiados registros: selecciona menos fechas o equipos');
- for(const r of records)if(!selected&&r.equipo.trim()&&!names.has(r.equipo))names.set(r.equipo,{name:r.equipo,orden:Number.MAX_SAFE_INTEGER,i:names.size});
+ for(const r of records)if((!selected||r.storeSnapshot)&&r.equipo.trim()&&!names.has(r.equipo))names.set(r.equipo,{name:r.equipo,orden:Number.MAX_SAFE_INTEGER,i:names.size});
  const equipments=[...names.values()].sort((a,b)=>a.orden-b.orden||collator.compare(a.name,b.name)||a.i-b.i);
  const buckets=new Map();
  for(const r of records){
@@ -116,7 +116,18 @@ async function build(rows,devices,options={}){
   if(i%2)for(let c=1;c<=6;c++)row.getCell(c).fill={type:'pattern',pattern:'solid',fgColor:{argb:pale}};
   if(r.observaciones.trim())row.getCell(6).fill={type:'pattern',pattern:'solid',fgColor:{argb:yellow}};
  });
- detail.autoFilter={from:'A1',to:'F'+Math.max(2,model.details.length+1)};
+ if(options.store){
+  detail.getColumn(7).width=68;
+  hr.getCell(7).value='Empresa y tienda al registrar';styleHeader(hr.getCell(7));
+  if(options.photos){detail.getColumn(8).width=20;hr.getCell(8).value='Foto';styleHeader(hr.getCell(8));}
+  for(const [i,r] of model.details.entries()){
+   const row=detail.getRow(i+2);
+   row.getCell(7).value=safe(root.RTMonthly.identity(r.storeSnapshot||options.store));
+   row.getCell(7).alignment={wrapText:true};row.height=43;
+   if(options.photos&&r.foto)await root.RTMonthly.addPhoto(book,detail,row,8,r.foto);
+  }
+ }
+ detail.autoFilter={from:'A1',to:(options.store?(options.photos?'H':'G'):'F')+Math.max(2,model.details.length+1)};
  return new Uint8Array(await book.xlsx.writeBuffer());
 }
 root.RTExcel={build,prepare,monthInfo,validDate,number,normalized,headers};

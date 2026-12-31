@@ -1,3 +1,37 @@
+# Temperaturas BETA · Tiendas y limpieza
+
+Canal Beta de la aplicación original para Android 10 o superior, rama `feature/registro-limpieza-local`. El paquete firmado `com.shanfoodsgroup.temperaturas` actualiza la instalación 1.7.0 cuando el usuario lo confirma. La aplicación independiente `com.shanfoodsgroup.temperaturas.beta` usa otro canal y otros datos.
+
+**Antes de actualizar**, guarda el ZIP completo fuera de la aplicación. No desinstales, no borres los datos y no restaures un ZIP encima del historial tras una actualización normal. La versión anterior con código inferior no se puede reinstalar directamente.
+
+En 1.7.0 elige **Ajustes → Beta → Buscar actualizaciones → Descargar APK**. Abre el archivo y confirma **Actualizar** en Android. Desde 1.8.0-beta.1, **Descargar e instalar** descarga la siguiente versión desde GitHub, verifica SHA-256, identificador, versión y firma y abre el instalador de Android. Si se solicita permiso, autoriza la instalación desde Temperaturas y vuelve. No hay instalaciones automáticas ni se envían registros o fotos al comprobar versiones.
+
+## Equipos por tienda
+
+- En Ajustes puedes añadir equipos sin un cupo fijo por tienda. Cada equipo mantiene sus propios límites. La capacidad práctica depende del teléfono y del espacio libre.
+- A partir de 41 equipos, busca por nombre o ubicación en Ajustes. Las listas de equipos y los controles pendientes se muestran por páginas, sin ocultar el resto.
+- Los avisos ya no se interrumpen al superar 1.000 equipos. Se admiten copias con más de 10.000 equipos, manteniendo las comprobaciones del archivo y de los registros.
+
+## Primera prueba
+
+1. Comprueba la tienda inicial y el historial. La tienda principal mantiene las tablas de 1.7.0, las fotos y el nombre de la empresa. Los ZIP nuevos incluyen todas las tiendas.
+2. En **Ajustes**, configura razón social, CIF, nombre comercial, código, dirección, responsable y personal. Puedes crear sucursales y empresas. La tienda predeterminada de este dispositivo controla la pantalla de trabajo y los avisos. Los datos se guardan en local. Dos teléfonos no se sincronizan entre sí.
+3. En **Limpieza → Plan**, comprueba primero los planes importados. Si procede activa la plantilla de 31 tareas una vez por tienda. Revisa posibles duplicados, fechas, instrucciones y productos con el plan vigente del establecimiento. La plantilla es una ayuda editable sin carácter oficial. Los turnos iniciales vencen a las 14:00 y a las 21:00. El ciclo quincenal se calcula cada 15 días. Los cambios de plan rigen desde mañana.
+4. En **Hoy**, elige tu nombre. Cada fila muestra la imagen, una indicación breve y la hora. Toca la imagen o el nombre para ver el producto y las instrucciones o añadir una incidencia. Usa la cámara para la foto opcional y marca la casilla de la derecha al terminar. Activa **Solo pendientes** para reducir la lista. Las ilustraciones se pueden cambiar en **Plan** y nunca se guardan como fotos del trabajo. El control obligatorio abre el selector de fotos al marcar. La verificación diaria conserva el recuento en ese momento. Las tareas atrasadas se recuperan desde el historial con la fecha real de realización.
+5. Los avisos de limpieza están desactivados inicialmente. Actívalos en Ajustes y autoriza las notificaciones de Android. Se usa la hora de cada tarea y un intervalo inicial de 30 minutos para los pendientes del día. El sistema puede diferir los avisos por ahorro de batería.
+6. **Exportar** permite elegir empresa, tienda, fechas, tipo de informe, fotos y destino. Para limpieza usa el calendario mensual en PDF horizontal o el libro Excel de cuatro hojas. El ZIP de seguridad es independiente.
+
+## Desarrollo de esta rama
+
+El flujo `.github/workflows/release-cleaning-beta.yml` ejecuta las pruebas, construye y comprueba el identificador y la firma del APK. Solo crea prepublicaciones `vX.Y.Z-beta.N`. Para cada nueva compilación de distribución aumenta `versionCode` y `versionName` en Gradle y conserva la clave. Los cambios en la versión oficial requieren autorización separada.
+
+---
+
+## Documentación histórica del proyecto de origen
+
+Las siguientes indicaciones corresponden al proyecto original. Para instalar y actualizar esta BETA, usa exclusivamente las instrucciones anteriores.
+
+
 # Registro de Temperaturas (Android APK)
 
 ## 产品类型
@@ -64,9 +98,9 @@ Las compilaciones de producción utilizan una única firma persistente (PKCS12).
 - **Informes → Exportar informe PDF**: un PDF A4 legible con dispositivo, fecha y hora real de medición, temperatura, responsable y foto integrada. Disponible un acceso directo **PDF de hoy** en Inicio.
 - **Informes → Exportar CSV**: tabla con columnas para Excel, sin imágenes.
 - **Equipos → Copias de seguridad**: ZIP completo con `backup_datos.json` y fotos base64 conservadas; exportación técnica JSON opcional y restauración aditiva desde ZIP/JSON.
-- El ZIP de transporte del generador PDF es **interno**, no es la copia de seguridad ni se muestra en Android.
+- Desde la versión 1.7.0 los informes se generan localmente. El ZIP de informes contiene solo documentos PDF.
 - Los registros omitidos se muestran sin hora ni temperatura inventadas; no se añade el texto «Registro tardío» al informe. Se mantiene la auditoría interna.
-- Límite de 180 registros por PDF para proteger memoria del teléfono. Si hay más, filtra por fechas/equipo y genera varios informes.
+- El límite anterior de 180 controles se eliminó en la versión 1.7.0.
 - No se modifica el esquema IndexedDB, los IDs, los datos guardados ni el formato de backup v2.
 - Se mantiene el paquete `com.shanfoodsgroup.temperaturas`, el certificado de firma permanente y se incrementa `versionCode` a 5 para permitir actualización de v1.2.1.
 
@@ -102,3 +136,13 @@ La exportación `.xlsx` utiliza ahora **Desde / Hasta** y **Equipo** como PDF y 
 - Al final de Ajustes se muestra la versión de `BuildConfig.VERSION_NAME` (fuente única: `app/build.gradle`) y Buscar actualizaciones. La consulta HTTPS solo lee el último Release oficial de este repositorio; no transmite mediciones, fotos ni datos de empresa. Informa de versión actual/nueva, falta de APK, fallo de red/consulta y tiempo agotado. Los enlaces se abren en el navegador; no hay instalación automática.
 - Versión 1.6.1, versionCode 11. Mismo paquete, origen WebView, bases locales y certificado permanente que v1.6.0. Actualizar sobre la aplicación existente, sin desinstalar ni borrar datos.
 - CI ejecuta regresiones, compila y valida certificado, paquete y versión embebida. Publica primero como borrador, descarga y compara los bytes, publica el Release y verifica la descarga pública. Nunca reemplaza un APK publicado distinto.
+
+## v1.7.0 — Informes semanales con fotos
+
+En **Informes**, elige equipo y fechas. **7 días** genera un único PDF, aunque haya más de 180 controles. También se mantienen juntos los periodos de hasta 13 días y los informes de hasta 180 controles.
+
+Para intervalos mayores con más de 180 controles, la aplicación reparte las fechas en bloques de al menos siete días. En noviembre se cubren los días 1–8, 9–16, 17–23 y 24–30. Se omiten los bloques vacíos. Un único bloque se guarda como PDF y varios se guardan juntos en un ZIP de informes. Extrae los PDF desde Archivos. No uses ese ZIP para restaurar datos.
+
+Cada fotografía se adapta al tamaño de impresión. El original y el historial local se conservan. Cada parte terminada se escribe en el archivo temporal de Android antes de generar la siguiente. La aplicación solicita un solo destino al terminar. Las copias completas ZIP/JSON siguen disponibles en Ajustes.
+
+Se incluyen el registro de limpieza y sus informes, la paginación del historial y los canales de actualizaciones de la serie 1.7.0 Beta. El paquete y el certificado se mantienen. El código de versión sube a 16.
